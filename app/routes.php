@@ -85,4 +85,5 @@ return function (Router $r): void {
     $r->post('/admin/payouts/{id}/paid', AdminController::payoutPaid(...));
     $r->post('/admin/pros/{id}/trust', AdminController::setTrust(...));
     $r->post('/admin/settings', AdminController::saveSettings(...));
+    $r->post('/admin/bidding', AdminController::saveBidding(...));
 };

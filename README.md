@@ -10,6 +10,8 @@ book them. Starting in Tanzania. Native PHP (no framework) and MySQL.
 - Search by word (English or Swahili), profession and region
 - Booking a time, or asking for a price that the client accepts and that is then locked
 - Skills on each professional's page, which search also uses
+- Direct booking only for health and legal work. An admin can switch bidding on or off for each
+  profession
 - Posting a job that needs 1 to 3 skills. Only professionals who have all of them can bid. The client
   accepts one bid, the price is locked and it becomes a normal booking. Phone numbers stay hidden
   until then

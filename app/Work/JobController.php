@@ -30,6 +30,7 @@ final class JobController
             'title' => t('Jobs that need your skills'),
             'jobs' => $skills ? JobService::matching($user, $anyRegion) : [],
             'skills' => $skills,
+            'direct' => Skills::bookedDirectly($user['pro_id']),
             'anyRegion' => $anyRegion,
             'side' => 'pro',
         ]);
@@ -38,13 +39,17 @@ final class JobController
     public static function form(?RuleError $error = null): void
     {
         $user = Session::requireUser();
-        $fields = [];
+        $fields = $direct = [];
         foreach (Directory::categoryTree() as $group) {
-            $fields[$group['name']] = Skills::byProfession($group['id']);
+            $fields[$group['name']] = Skills::byProfession($group['id'], true);
+            $closed = array_filter($group['children'], fn ($profession) => !$profession['takes_bids']);
+            // A field with no bidding at all is named once, not profession by profession.
+            array_push($direct, ...(count($closed) === count($group['children']) ? [$group['name']] : array_column($closed, 'name')));
         }
         Http::view('jobs/form', [
             'title' => t('Post a job'),
             'fields' => array_filter($fields),
+            'direct' => $direct,
             'chosen' => $error ? Skills::ids((array) ($_POST['skills'] ?? [])) : [],
             'max' => JobService::MAX_SKILLS,
             'regions' => Directory::regions($user['country_code']),

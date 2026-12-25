@@ -1,7 +1,10 @@
 <div class="page">
     <div class="row between"><h1><?= e($title) ?></h1>
         <?php if ($side === 'client'): ?><a class="button" href="/jobs/new"><?= icon('add') ?><?= e(t('Post a job')) ?></a><?php endif ?></div>
-    <?php if ($side === 'pro'): ?>
+    <?php if ($side === 'pro' && $direct): ?>
+        <section class="card stack"><p><?= e(t('Clients book your profession directly, so posted jobs and bids are not used. They find you in search and on your page.')) ?></p>
+            <p><a class="button" href="/pro/services"><?= icon('tag') ?><?= e(t('Your services')) ?></a></p></section>
+    <?php elseif ($side === 'pro'): ?>
         <nav class="tabs" aria-label="<?= e(t('Where')) ?>">
             <a href="/pro/jobs"<?= $anyRegion ? '' : ' aria-current="page"' ?>><?= e(t('In your region')) ?></a>
             <a href="/pro/jobs?all=1"<?= $anyRegion ? ' aria-current="page"' : '' ?>><?= e(t('All of Tanzania')) ?></a>

@@ -12,14 +12,14 @@ final class Skills
 {
     public const MAX_PER_PRO = 12;
 
-    /** Every skill, in lists named after the profession it belongs to. */
-    public static function byProfession(?int $rootId = null): array
+    /** The skills of one field, in lists named after the profession they belong to. */
+    public static function byProfession(int $rootId, bool $forBids = false): array
     {
         $lists = [];
         $rows = Db::all(
-            'SELECT s.id, s.name, c.name AS profession FROM skills s JOIN categories c ON c.id = s.category_id'
-            . ($rootId === null ? '' : ' WHERE c.parent_id = ?') . ' ORDER BY c.parent_id, c.position, s.id',
-            $rootId === null ? [] : [$rootId]
+            'SELECT s.id, s.name, c.name AS profession FROM skills s JOIN categories c ON c.id = s.category_id
+             WHERE c.parent_id = ?' . ($forBids ? ' AND c.takes_bids = 1' : '') . ' ORDER BY c.position, s.id',
+            [$rootId]
         );
         foreach ($rows as $row) {
             $lists[$row['profession']][] = ['id' => $row['id'], 'name' => $row['name']];
@@ -30,6 +30,16 @@ final class Skills
     public static function ofPro(int $proId): array
     {
         return Db::all('SELECT s.id, s.name FROM pro_skills ps JOIN skills s ON s.id = ps.skill_id WHERE ps.pro_id = ? ORDER BY s.category_id, s.id', [$proId]);
+    }
+
+    /** True for a pro, such as a doctor, whose profession and skills are all booked directly, never by bids. */
+    public static function bookedDirectly(int $proId): bool
+    {
+        return Db::value(
+            'SELECT c.id FROM categories c WHERE c.takes_bids = 1 AND (c.id = (SELECT category_id FROM pro_profiles WHERE id = ?)
+                OR c.id IN (SELECT s.category_id FROM pro_skills ps JOIN skills s ON s.id = ps.skill_id WHERE ps.pro_id = ?)) LIMIT 1',
+            [$proId, $proId]
+        ) === null;
     }
 
     /** A pro may pick from their whole field: a web developer can also do networking, but not roofing. */

@@ -10,6 +10,7 @@ use Hub\Core\Http;
 use Hub\Core\RuleError;
 use Hub\Core\Session;
 use Hub\Payments\Payouts;
+use Hub\Profiles\Directory;
 
 final class AdminController
 {
@@ -50,6 +51,7 @@ final class AdminController
             ),
             'settings' => array_column(Db::all('SELECT name, value FROM settings WHERE country_code = ?', [$admin['country_code']]), 'value', 'name'),
             'fields' => self::settingFields(),
+            'tree' => Directory::categoryTree(),
         ]);
     }
 
@@ -99,6 +101,18 @@ final class AdminController
                 }
             });
         }, t('Numbers saved. Bookings already agreed keep their old commission.'));
+    }
+
+    /** Ticked professions take posted jobs and bids. The others are booked directly. */
+    public static function saveBidding(): void
+    {
+        Session::requireAdmin();
+        $ticked = array_filter((array) ($_POST['professions'] ?? []), is_string(...));
+        self::attempt(fn () => Db::transaction(function () use ($ticked): void {
+            foreach (Db::all('SELECT id FROM categories WHERE parent_id IS NOT NULL') as $row) {
+                Db::update('categories', $row['id'], ['takes_bids' => (int) in_array((string) $row['id'], $ticked, true)]);
+            }
+        }), t('Saved. Jobs already posted keep taking bids.'));
     }
 
     /** "7.5" percent becomes 750. */

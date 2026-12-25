@@ -3,7 +3,7 @@ $published = $pro['published_at'] !== null;
 $steps = [
     [true, t('Profile'), '/pro/profile'],
     [$counts['services'] > 0, t('Services and prices'), '/pro/services'],
-    [$counts['skills'] > 0, t('Skills, so you can bid on posted jobs'), '/pro/skills'],
+    [$counts['skills'] > 0, $direct ? t('Skills, so clients can find you') : t('Skills, so you can bid on posted jobs'), '/pro/skills'],
     [$counts['works'] > 0, t('Photos of past work'), '/pro/portfolio'],
 ];
 if ($counts['slot_services'] > 0) {

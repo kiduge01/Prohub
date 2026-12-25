@@ -17,6 +17,7 @@
                     <div class="stack"><?php require ROOT . '/views/partials/skill-chips.php' ?></div>
                 </details>
             <?php endforeach ?>
+            <?php if ($direct): ?><p class="small"><?= e(t('Booked directly, not by bids: {list}.', ['list' => implode(', ', $direct)])) ?> <a href="/search"><?= e(t('Find a professional')) ?></a></p><?php endif ?>
         </fieldset>
         <div class="pair">
             <label class="field"><span><?= e(t('Region')) ?></span>

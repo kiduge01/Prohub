@@ -44,8 +44,12 @@ final class JobService
             throw new RuleError(t('Choose from 1 to {max} skills this job needs.', ['max' => self::MAX_SKILLS]));
         }
         $marks = implode(',', array_fill(0, count($skills), '?'));
-        if (Db::value("SELECT COUNT(*) FROM skills WHERE id IN ($marks)", $skills) !== count($skills)) {
+        $takesBids = array_column(Db::all("SELECT c.takes_bids FROM skills s JOIN categories c ON c.id = s.category_id WHERE s.id IN ($marks)", $skills), 'takes_bids');
+        if (count($takesBids) !== count($skills)) {
             throw new RuleError(t('Choose the skills from the list.'));
+        }
+        if (in_array(0, $takesBids, true)) {
+            throw new RuleError(t('This kind of work is booked directly, not by bids. Find a professional and book them.'));
         }
         $region = Db::value('SELECT id FROM regions WHERE id = ? AND country_code = ?', [input($form, 'region_id'), $client['country_code']])
             ?? throw new RuleError(t('Choose the region where the work is.'));

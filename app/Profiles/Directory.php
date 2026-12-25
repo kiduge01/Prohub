@@ -23,7 +23,7 @@ final class Directory
     public static function categoryTree(): array
     {
         $tree = [];
-        foreach (Db::all('SELECT id, parent_id, slug, name FROM categories ORDER BY parent_id IS NOT NULL, position') as $row) {
+        foreach (Db::all('SELECT id, parent_id, slug, name, takes_bids FROM categories ORDER BY parent_id IS NOT NULL, position') as $row) {
             if ($row['parent_id'] === null) {
                 $tree[$row['id']] = $row + ['children' => []];
             } else {

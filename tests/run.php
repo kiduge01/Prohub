@@ -527,6 +527,29 @@ $tests = [
         same(null, JobService::find($able, $job)['bids'], 'a pro does not see other bids');
         same(1, count(JobService::find($client, $job)['bids']));
     },
+    'health and legal work is booked directly, until an admin allows bids' => function (): void {
+        $client = user('255722000001', 'client');
+        fails(RuleError::class, fn () => networkJob($client, ['skills' => [skill('Braces')]]), 'booked directly');
+        fails(RuleError::class, fn () => networkJob($client, ['skills' => [skill('Networking'), skill('Contracts')]]), 'booked directly');
+        same([], Skills::byProfession(1, true));
+        same(false, isset(Skills::byProfession(7, true)['Lawyer']));
+        same(true, isset(Skills::byProfession(7)['Lawyer']), 'lawyers still show skills on their page');
+
+        $pro = itPro('255711000010', ['Networking']);
+        same(false, Skills::bookedDirectly($pro['pro_id']));
+        ProfileService::saveProfile($pro, ['display_name' => 'Wakili', 'headline' => 'Contracts', 'category_id' => category('lawyer'),
+            'region_id' => (string) Db::value("SELECT id FROM regions WHERE name = 'Arusha'")], null);
+        same(true, Skills::bookedDirectly($pro['pro_id']));
+        Skills::save($pro, [skill('Contracts'), skill('Bookkeeping')]);
+        same(false, Skills::bookedDirectly($pro['pro_id']), 'can still bid on bookkeeping');
+
+        Db::run("UPDATE categories SET takes_bids = 1 WHERE slug = 'lawyer'");
+        try {
+            networkJob($client, ['skills' => [skill('Contracts')]]);
+        } finally {
+            Db::run("UPDATE categories SET takes_bids = 0 WHERE slug = 'lawyer'");
+        }
+    },
     'phone numbers and emails stay out of jobs and bids' => function (): void {
         $client = user('255722000001', 'client');
         foreach (['Call me on 0755 123 456 for the details.', 'Write to office@example.com for the details.'] as $text) {

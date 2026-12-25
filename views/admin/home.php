@@ -46,6 +46,20 @@
         </form>
     </section>
     <section class="card">
+        <h2><?= e(t('Who takes bids')) ?></h2>
+        <form class="stack" method="post" action="/admin/bidding">
+            <?= csrf_field() ?>
+            <p><?= e(t('Clients can post jobs for the marked professions. The others are booked directly.')) ?></p>
+            <?php foreach ($tree as $field): ?>
+                <fieldset>
+                    <legend><?= e($field['name']) ?></legend>
+                    <div class="chips"><?php foreach ($field['children'] as $p): ?><label><input type="checkbox" name="professions[]" value="<?= e($p['id']) ?>"<?= $p['takes_bids'] ? ' checked' : '' ?>><span><?= e($p['name']) ?></span></label><?php endforeach ?></div>
+                </fieldset>
+            <?php endforeach ?>
+            <button class="button"><?= e(t('Save who takes bids')) ?></button>
+        </form>
+    </section>
+    <section class="card">
         <h2><?= e(t('Professionals')) ?></h2>
         <ul class="lines"><?php foreach ($pros as $p): $verified = $p['trust_level'] === 'verified' ?>
             <li><span><a href="/p/<?= e($p['slug']) ?>"><?= e($p['display_name']) ?></a><small><?= e($p['category']) ?>, <?= e(Hub\Accounts\Phone::pretty($p['phone'])) ?>, <?= e(t('{n} jobs done', ['n' => $p['jobs']])) ?></small></span>

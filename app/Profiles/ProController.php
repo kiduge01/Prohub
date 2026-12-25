@@ -40,6 +40,7 @@ final class ProController
             'title' => t('Overview'),
             'pro' => self::profile($user),
             'counts' => $counts,
+            'direct' => Skills::bookedDirectly($user['pro_id']),
             'balances' => Ledger::balances($user['pro_id']),
             'months' => $months,
             'jobs' => $counts['skills'] ? count(array_filter(JobService::matching($user), fn (array $job) => $job['my_status'] !== 'sent')) : 0,
@@ -80,6 +81,7 @@ final class ProController
         Http::view('pro/skills', [
             'title' => t('Skills'),
             'lists' => Skills::byProfession($field),
+            'direct' => Skills::bookedDirectly($user['pro_id']),
             'chosen' => $error ? Skills::ids((array) ($_POST['skills'] ?? [])) : array_column(Skills::ofPro($user['pro_id']), 'id'),
             'max' => Skills::MAX_PER_PRO,
             'error' => $error?->getMessage(),
@@ -95,7 +97,9 @@ final class ProController
             self::skills($error);
             return;
         }
-        Session::flash(t('Skills saved. Posted jobs that need them show under Jobs.'));
+        Session::flash(Skills::bookedDirectly($user['pro_id'])
+            ? t('Skills saved. Clients see them on your page and find you by them.')
+            : t('Skills saved. Posted jobs that need them show under Jobs.'));
         Http::redirect('/pro/skills');
     }
 
