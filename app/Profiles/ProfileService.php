@@ -42,6 +42,12 @@ final class ProfileService
         }
         if ($user['pro_id'] !== null) {
             Db::update('pro_profiles', $user['pro_id'], $row);
+            // Moving to another field drops skills that no longer fit.
+            Db::run(
+                'DELETE ps FROM pro_skills ps JOIN skills s ON s.id = ps.skill_id JOIN categories c ON c.id = s.category_id
+                 WHERE ps.pro_id = ? AND c.parent_id <> (SELECT mine.parent_id FROM categories mine WHERE mine.id = ?)',
+                [$user['pro_id'], $category]
+            );
         } else {
             Db::insert('pro_profiles', $row + ['user_id' => $user['id'], 'slug' => self::newSlug($name), 'created_at' => utc_now()]);
         }
@@ -76,10 +82,7 @@ final class ProfileService
             }
         }
         $deposit = whole_number(input($form, 'deposit_percent') ?: '0');
-        $maxDeposit = (int) (Db::setting($user['country_code'], 'max_deposit_percent') ?? 100);
-        if ($deposit === null || $deposit > $maxDeposit) {
-            throw new RuleError(t('The deposit must be a whole number from 0 to {max} percent.', ['max' => $maxDeposit]));
-        }
+        self::checkDeposit($user['country_code'], $deposit);
 
         $row = [
             'title' => $title, 'description' => $description, 'category_id' => self::profession($form),
@@ -211,6 +214,14 @@ final class ProfileService
         }
         if ($max !== null && $amount > (int) $max) {
             throw new RuleError(t('That price looks too high. The most allowed is {price}.', ['price' => money($max, $currency)]));
+        }
+    }
+
+    public static function checkDeposit(string $country, ?int $percent): void
+    {
+        $max = (int) (Db::setting($country, 'max_deposit_percent') ?? 100);
+        if ($percent === null || $percent > $max) {
+            throw new RuleError(t('The deposit must be a whole number from 0 to {max} percent.', ['max' => $max]));
         }
     }
 

@@ -82,3 +82,15 @@ function status_label(string $status): string
         'disputed' => t('Problem reported'),
     };
 }
+
+/** A code people can read out: no 0, O, 1, I or L. $table comes from code, never from user input. */
+function new_reference(string $table): string
+{
+    do {
+        $reference = '';
+        for ($i = 0; $i < 8; $i++) {
+            $reference .= '23456789ABCDEFGHJKMNPQRSTUVWXYZ'[random_int(0, 30)];
+        }
+    } while (Hub\Core\Db::value("SELECT id FROM $table WHERE reference = ?", [$reference]) !== null);
+    return $reference;
+}

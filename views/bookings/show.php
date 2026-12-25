@@ -22,7 +22,7 @@ $action = '/bookings/' . $booking['reference'];
         <?php if (in_array($status, ['confirmed', 'done', 'disputed'], true)): ?><dt><?= icon('phone') ?> <?= e(t('Phone')) ?></dt><dd><a href="tel:+<?= e($phone) ?>"><?= e(Hub\Accounts\Phone::pretty($phone)) ?></a></dd><?php endif ?>
         <?php if ($booking['preferred_date']): ?><dt><?= e(t('Wanted on')) ?></dt><dd><?= e(date('D j M Y', strtotime($booking['preferred_date']))) ?></dd><?php endif ?>
         <?php if ($booking['location'] !== ''): ?><dt><?= icon('location') ?> <?= e(t('Where')) ?></dt><dd><?= e($booking['location']) ?></dd><?php endif ?>
-        <?php if ($booking['details'] !== ''): ?><dt><?= e($booking['style'] === 'quote' ? t('The job') : t('Note')) ?></dt><dd class="preline"><?= e($booking['details']) ?></dd><?php endif ?>
+        <?php if ($booking['details'] !== ''): ?><dt><?= e($booking['style'] !== 'slot' ? t('The job') : t('Note')) ?></dt><dd class="preline"><?= e($booking['details']) ?></dd><?php endif ?>
         <?php if ($status === 'cancelled'): ?><dt><?= e(t('Cancelled by')) ?></dt><dd><?= e(match ($booking['cancelled_by']) { null => t('Professional Hub'), $user['id'] => t('You'), default => $other }) ?><?= $booking['cancel_reason'] ? e(': ' . $booking['cancel_reason']) : '' ?></dd><?php endif ?>
         <dt><?= e(t('Reference')) ?></dt><dd><?= e($booking['reference']) ?></dd>
     </dl>

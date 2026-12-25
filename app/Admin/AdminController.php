@@ -24,6 +24,7 @@ final class AdminController
             'min_booking_amount' => ['whole', t('Lowest price allowed, TZS')],
             'max_booking_amount' => ['whole', t('Highest price allowed, TZS')],
             'max_deposit_percent' => ['whole', t('Highest deposit, %')],
+            'max_bids_per_job' => ['whole', t('Most bids on one job')],
         ];
     }
 

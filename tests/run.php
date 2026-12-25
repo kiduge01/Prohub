@@ -28,6 +28,8 @@ use Hub\Payments\SnippeGateway;
 use Hub\Payments\WebhookController;
 use Hub\Profiles\Directory;
 use Hub\Profiles\ProfileService;
+use Hub\Profiles\Skills;
+use Hub\Work\JobService;
 
 function same(mixed $expected, mixed $actual, string $what = 'value'): void
 {
@@ -137,6 +139,41 @@ function webhook(string $type, string $reference, int $amount = 0): void
 function wallet(array $pro): array
 {
     return array_values(Ledger::balances($pro['pro_id']));
+}
+
+function skill(string $name): int
+{
+    return (int) Db::value('SELECT id FROM skills WHERE name = ?', [$name]);
+}
+
+/** A published IT support pro with the named skills. */
+function itPro(string $phone, array $skills, string $region = 'Arusha'): array
+{
+    $user = user($phone, 'pro');
+    ProfileService::saveProfile($user, [
+        'display_name' => "IT $phone", 'headline' => 'Computers and networks', 'category_id' => category('it-support'),
+        'region_id' => (string) Db::value('SELECT id FROM regions WHERE name = ?', [$region]),
+    ], null);
+    $user['pro_id'] = Db::value('SELECT id FROM pro_profiles WHERE user_id = ?', [$user['id']]);
+    service($user, ['title' => 'Office visit', 'booking_style' => 'quote', 'pricing' => 'quote']);
+    ProfileService::publish($user);
+    Skills::save($user, array_map(skill(...), $skills));
+    return $user;
+}
+
+function networkJob(array $client, array $form = []): string
+{
+    return JobService::post($client, $form + [
+        'title' => 'Office network', 'details' => 'Cables, a router and Wi-Fi for 12 computers.', 'open_days' => '7',
+        'skills' => [skill('Networking'), skill('Cabling')], 'area' => 'Njiro',
+        'region_id' => (string) Db::value("SELECT id FROM regions WHERE name = 'Arusha'"),
+    ]);
+}
+
+function bid(array $pro, string $job, string $amount = '850,000', array $form = []): array
+{
+    JobService::bid($pro, $job, $form + ['amount' => $amount, 'days' => '3', 'message' => 'I test every point before I leave.']);
+    return JobService::find($pro, $job)['my_bid'];
 }
 
 $tests = [
@@ -464,6 +501,97 @@ $tests = [
         same(false, SnippeGateway::signatureIsValid('{}', "$now", $sign($now, '{}'), $now + 3601), 'too old');
         same(false, SnippeGateway::signatureIsValid('{}', "$now", '', $now), 'unsigned');
     },
+    'skills come from the pro\'s own field, and search finds them' => function (): void {
+        $pro = itPro('255711000010', ['Networking']);
+        fails(RuleError::class, fn () => Skills::save($pro, [skill('Roofing')]), 'own field');
+        Skills::save($pro, [skill('Networking'), skill('Web systems')]);
+        same(['Web systems', 'Networking'], array_column(Skills::ofPro($pro['pro_id']), 'name'));
+        itPro('255711000011', ['Printers']);
+        same(1, Directory::search('mtandao', '', 0, 1)['total']);
+        // Changing to another field drops the old skills.
+        ProfileService::saveProfile($pro, ['display_name' => 'Changed', 'headline' => 'Now a plumber', 'category_id' => category('plumber'),
+            'region_id' => (string) Db::value("SELECT id FROM regions WHERE name = 'Arusha'")], null);
+        same([], Skills::ofPro($pro['pro_id']));
+    },
+    'only a pro with every needed skill sees a job and can bid' => function (): void {
+        $client = user('255722000001', 'client');
+        $job = networkJob($client);
+        $able = itPro('255711000010', ['Networking', 'Cabling', 'Printers']);
+        $half = itPro('255711000011', ['Networking']);
+        $far = itPro('255711000012', ['Networking', 'Cabling'], 'Mwanza');
+        same([1, 0, 0, 1], [count(JobService::matching($able)), count(JobService::matching($half)), count(JobService::matching($far)), count(JobService::matching($far, true))]);
+        fails(HttpError::class, fn () => JobService::find($half, $job));
+        fails(HttpError::class, fn () => JobService::find(user('255722000002', 'client'), $job));
+        fails(RuleError::class, fn () => bid($half, $job), 'needs skills');
+        bid($able, $job);
+        same(null, JobService::find($able, $job)['bids'], 'a pro does not see other bids');
+        same(1, count(JobService::find($client, $job)['bids']));
+    },
+    'phone numbers and emails stay out of jobs and bids' => function (): void {
+        $client = user('255722000001', 'client');
+        foreach (['Call me on 0755 123 456 for the details.', 'Write to office@example.com for the details.'] as $text) {
+            fails(RuleError::class, fn () => networkJob($client, ['details' => $text]), 'Leave out');
+        }
+        $job = networkJob($client, ['details' => 'My budget is 1,500,000 to 2,000,000 for 12 computers.']);
+        $pro = itPro('255711000010', ['Networking', 'Cabling']);
+        fails(RuleError::class, fn () => bid($pro, $job, '500,000', ['message' => 'Nipigie +255-755-123-456']), 'Leave out');
+        same(false, array_key_exists('client_phone', JobService::find($pro, $job)));
+    },
+    'an accepted bid locks the price and runs as a normal paid booking' => function (): void {
+        setting('commission_bps_new', 1000);
+        $client = user('255722000001', 'client');
+        $job = networkJob($client);
+        $pro = itPro('255711000010', ['Networking', 'Cabling']);
+        $other = itPro('255711000011', ['Networking', 'Cabling']);
+        $bid = bid($pro, $job, '800,000');
+        $second = bid($other, $job, '700,000');
+        fails(HttpError::class, fn () => JobService::accept(user('255722000002', 'client'), $job, $bid['id'], 1, 'online'));
+        $ref = JobService::accept($client, $job, $bid['id'], 1, 'online');
+        same(['awaiting_payment', 800000, 1000, 'bid'], [booking($ref)['status'], booking($ref)['agreed_price'], booking($ref)['commission_bps'], booking($ref)['style']]);
+        fails(RuleError::class, fn () => JobService::accept($client, $job, $second['id'], 1, 'online'), 'no longer open');
+        fails(RuleError::class, fn () => bid($other, $job, '600,000'), 'no longer takes bids');
+        pay($client, $ref);
+        BookingService::finish($pro, $ref, false);
+        BookingService::confirmDone($client, $ref, booking($ref)['completion_code']);
+        same(['completed', 720000], [booking($ref)['status'], wallet($pro)[1]]);
+    },
+    'a changed bid cannot be accepted at the old price' => function (): void {
+        $client = user('255722000001', 'client');
+        $job = networkJob($client);
+        $pro = itPro('255711000010', ['Networking', 'Cabling']);
+        $bid = bid($pro, $job, '800,000');
+        same(2, bid($pro, $job, '900,000')['version']);
+        fails(RuleError::class, fn () => JobService::accept($client, $job, $bid['id'], 1, 'cash'), 'changed this bid');
+        JobService::withdraw($pro, $job);
+        fails(RuleError::class, fn () => JobService::accept($client, $job, $bid['id'], 2, 'cash'), 'taken back');
+    },
+    'if the chosen pro cancels, the job opens again for the other bids' => function (): void {
+        $client = user('255722000001', 'client');
+        $job = networkJob($client);
+        $pro = itPro('255711000010', ['Networking', 'Cabling']);
+        $other = itPro('255711000011', ['Networking', 'Cabling']);
+        $bid = bid($pro, $job);
+        $second = bid($other, $job);
+        BookingService::cancel($pro, JobService::accept($client, $job, $bid['id'], 1, 'cash'), 'Sick');
+        same(['open', 1], [JobService::find($client, $job)['status'], count(JobService::find($client, $job)['bids'])]);
+        same('confirmed', booking(JobService::accept($client, $job, $second['id'], 1, 'cash'))['status']);
+    },
+    'bids: the limit, the closing time, and who comes first' => function (): void {
+        $client = user('255722000001', 'client');
+        $job = networkJob($client);
+        [$a, $b, $c] = array_map(fn ($n) => itPro("25571100001$n", ['Networking', 'Cabling']), [1, 2, 3]);
+        setting('max_bids_per_job', 2);
+        bid($a, $job, '500,000');
+        bid($b, $job, '900,000');
+        fails(RuleError::class, fn () => bid($c, $job), 'all the bids');
+        bid($a, $job, '510,000');
+        Db::run("UPDATE pro_profiles SET trust_level = 'verified' WHERE id = ?", [$b['pro_id']]);
+        same([900000, 510000], array_column(JobService::find($client, $job)['bids'], 'amount'), 'verified first, not cheapest');
+        same(1, Db::value("SELECT COUNT(*) FROM notifications WHERE template = 'first_bid'"));
+        Db::run('UPDATE jobs SET closes_at = ?', [gmdate('Y-m-d H:i:s', time() - 60)]);
+        fails(RuleError::class, fn () => bid($a, $job, '400,000'), 'no longer takes bids');
+        same([], JobService::matching($a));
+    },
 ];
 
 $failed = 0;
@@ -494,7 +622,7 @@ final class TestDb
 
     public static function reset(): void
     {
-        foreach (['reviews', 'disputes', 'ledger_entries', 'payouts', 'payments', 'notifications', 'quotes', 'bookings', 'blocked_dates', 'availability', 'portfolio_images', 'portfolio_items', 'services', 'pro_profiles', 'otp_codes', 'users'] as $table) {
+        foreach (['reviews', 'disputes', 'ledger_entries', 'payouts', 'payments', 'notifications', 'quotes', 'bookings', 'bids', 'job_skills', 'jobs', 'pro_skills', 'blocked_dates', 'availability', 'portfolio_images', 'portfolio_items', 'services', 'pro_profiles', 'otp_codes', 'users'] as $table) {
             Db::run("DELETE FROM $table");
         }
         Db::run('UPDATE settings SET value = NULL');

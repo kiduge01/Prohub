@@ -56,8 +56,10 @@ final class Directory
             $where[] = "(CONCAT_WS(' ', p.display_name, p.headline, c.name, c.keywords, root.name, root.keywords) LIKE ?
                 OR EXISTS (SELECT 1 FROM services s JOIN categories sc ON sc.id = s.category_id
                     WHERE s.pro_id = p.id AND s.active = 1
-                    AND CONCAT_WS(' ', s.title, s.description, sc.name, sc.keywords) LIKE ?))";
-            array_push($params, $like, $like);
+                    AND CONCAT_WS(' ', s.title, s.description, sc.name, sc.keywords) LIKE ?)
+                OR EXISTS (SELECT 1 FROM pro_skills ps JOIN skills sk ON sk.id = ps.skill_id
+                    WHERE ps.pro_id = p.id AND CONCAT_WS(' ', sk.name, sk.keywords) LIKE ?))";
+            array_push($params, $like, $like, $like);
         }
         if ($categorySlug !== '') {
             $where[] = '(c.slug = ? OR root.slug = ? OR EXISTS (SELECT 1 FROM services s JOIN categories sc ON sc.id = s.category_id

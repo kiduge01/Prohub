@@ -19,6 +19,10 @@ book them. Starting in Tanzania. Native PHP (no framework) and MySQL.
 
 ## What is not built yet
 
+- **Screens for posted jobs, bids and skills.** The rules and tables are done and tested
+  (`app/Work/JobService.php`, `app/Profiles/Skills.php`), but no page uses them until the new design
+  is chosen. A client posts a job with 1 to 3 needed skills, professionals who have all of them bid,
+  and the accepted bid becomes a normal booking.
 - **Real SMS.** Messages are written to `storage/logs/sms.log`. Sign-in works only with
   `APP_ENV=local` until a Swala SMS sender is added in `app/Notifications/`.
 - **Real money has never been moved.** The Snippe connection is written from its public
@@ -64,7 +68,7 @@ Create a second database called `hub_test`, then:
 | --- | --- |
 | `public/` | The only folder the web server may show. `index.php` receives every request. |
 | `app/routes.php` | Every address on the site and the code that answers it |
-| `app/Accounts`, `Profiles`, `Bookings`, `Payments`, `Notifications`, `Admin` | One module each, holding the rules |
+| `app/Accounts`, `Profiles`, `Bookings`, `Work` (posted jobs and bids), `Payments`, `Notifications`, `Admin` | One module each, holding the rules |
 | `app/Core` | Database, sessions, routing, photos |
 | `views/` | The screens |
 | `database/migrations/` | Tables and starting data. Add a new numbered file; never edit one that has run. |

@@ -13,6 +13,7 @@ use Hub\Payments\Ledger;
 use Hub\Payments\Payments;
 use Hub\Payments\Payouts;
 use Hub\Profiles\ProfileService;
+use Hub\Work\JobService;
 
 /**
  * Every change to a booking happens here, inside a transaction that locks the booking,
@@ -135,6 +136,22 @@ final class BookingService
             self::change($booking, self::terms($booking['pro_id'], $quote['amount'], $percent, $method, self::PAY_DAYS_QUOTE * 86400));
             self::ifConfirmed($reference);
         });
+    }
+
+    /** Turns an accepted bid into a booking. JobService checks the bid and holds the lock on the job. */
+    public static function bookBid(array $client, array $job, array $bid, string $method): string
+    {
+        $reference = self::create($client, [
+            'pro_id' => $bid['pro_id'], 'id' => null, 'title' => $job['title'], 'booking_style' => 'bid', 'currency' => $bid['currency'],
+        ], [
+            ...self::terms($bid['pro_id'], $bid['amount'], $bid['deposit_percent'], $method, self::PAY_DAYS_QUOTE * 86400),
+            'job_id' => $job['id'],
+            'preferred_date' => $job['preferred_date'],
+            'location' => implode(', ', array_filter([$job['area'], $job['region']])),
+            'details' => $job['details'],
+        ]);
+        self::ifConfirmed($reference);
+        return $reference;
     }
 
     /**
@@ -426,13 +443,7 @@ final class BookingService
 
     private static function create(array $client, array $service, array $row): string
     {
-        do {
-            $reference = '';
-            for ($i = 0; $i < 8; $i++) {
-                $reference .= '23456789ABCDEFGHJKMNPQRSTUVWXYZ'[random_int(0, 30)];
-            }
-        } while (Db::value('SELECT id FROM bookings WHERE reference = ?', [$reference]) !== null);
-
+        $reference = new_reference('bookings');
         Db::insert('bookings', $row + [
             'reference' => $reference,
             'client_id' => $client['id'],
@@ -527,6 +538,9 @@ final class BookingService
     private static function change(array $booking, array $row): void
     {
         Db::update('bookings', $booking['id'], $row + ['updated_at' => utc_now()]);
+        if (($row['status'] ?? '') === 'cancelled' && $booking['job_id'] !== null) {
+            JobService::reopen($booking['job_id']);
+        }
     }
 
     private static function checkText(string $text, int $min, string $message): void
