@@ -1,9 +1,9 @@
-<div class="wrap page narrow stack"<?= $waiting && !$testMode ? ' data-refresh="5"' : '' ?>>
+<div class="page narrow"<?= $waiting && !$testMode ? ' data-refresh="5"' : '' ?>>
     <p><a href="/bookings/<?= e($booking['reference']) ?>"><?= e(t('Back to the booking')) ?></a></p>
     <h1><?= e($booking['service_title']) ?></h1>
     <?php require ROOT . '/views/partials/error.php' ?>
     <?php if ($waiting): ?>
-        <section class="offer stack">
+        <section class="card stack">
             <h2><?= e(t('Check your phone')) ?></h2>
             <p class="amount"><?= e(money($waiting['amount'], $waiting['currency'])) ?></p>
             <p><?= e(t('We sent a request to {phone}. Enter your mobile money PIN there to approve it.', ['phone' => Hub\Accounts\Phone::pretty($waiting['phone'])])) ?></p>
@@ -11,9 +11,9 @@
         </section>
         <?php if ($testMode) { require ROOT . '/views/partials/test-payment.php'; } ?>
     <?php else: ?>
-        <form class="stack" method="post" action="/bookings/<?= e($booking['reference']) ?>/pay">
+        <form class="card stack" method="post" action="/bookings/<?= e($booking['reference']) ?>/pay">
             <?= csrf_field() ?>
-            <section class="offer">
+            <section class="stack">
                 <h2><?= e($booking['status'] === 'awaiting_payment' ? t('Pay to confirm your booking') : t('Pay what is left')) ?></h2>
                 <p class="amount"><?= e(money($due, $booking['currency'])) ?></p>
                 <p><?= e(t('We hold this money. {name} gets it only when the job is done.', ['name' => $booking['display_name']])) ?></p>

@@ -90,6 +90,16 @@ final class Session
         return $user;
     }
 
+    /** A pro who has started their page. */
+    public static function requireProfile(): array
+    {
+        $user = self::requirePro();
+        if ($user['pro_id'] === null) {
+            Http::redirect('/pro/profile');
+        }
+        return $user;
+    }
+
     public static function requireAdmin(): array
     {
         $user = self::requireUser();

@@ -12,7 +12,7 @@ final class Directory
     public const PER_PAGE = 12;
 
     private const CARD = 'p.id, p.slug, p.display_name, p.headline, p.area, p.photo, p.trust_level,
-        r.name AS region, c.name AS category, root.slug AS cloth';
+        r.name AS region, c.name AS category, root.slug AS field';
 
     private const FROM = 'FROM pro_profiles p
         JOIN regions r ON r.id = p.region_id
@@ -36,13 +36,6 @@ final class Directory
     public static function regions(string $country = 'TZ'): array
     {
         return Db::all('SELECT id, name FROM regions WHERE country_code = ? ORDER BY name', [$country]);
-    }
-
-    public static function newest(int $limit): array
-    {
-        return self::withServices(Db::all(
-            'SELECT ' . self::CARD . ' ' . self::FROM . ' WHERE p.published_at IS NOT NULL ORDER BY p.published_at DESC, p.id DESC LIMIT ' . $limit
-        ));
     }
 
     /** Returns ['total' => int, 'pros' => list]. Every word typed must match something about the pro. */
@@ -75,7 +68,7 @@ final class Directory
         $offset = ($page - 1) * self::PER_PAGE;
         return [
             'total' => (int) Db::value("SELECT COUNT(*) $sql", $params),
-            'pros' => self::withServices(Db::all(
+            'pros' => self::withCard(Db::all(
                 'SELECT ' . self::CARD . " $sql ORDER BY p.trust_level = 'verified' DESC, p.published_at DESC, p.id DESC LIMIT " . self::PER_PAGE . " OFFSET $offset",
                 $params
             )),
@@ -119,21 +112,29 @@ final class Directory
         );
     }
 
-    /** Adds up to three services to each pro in a list, with one query for all of them. */
-    private static function withServices(array $pros): array
+    /** Adds the lowest price and a photo to each pro in a list: their latest work, or else their own photo. */
+    private static function withCard(array $pros): array
     {
         if ($pros === []) {
             return [];
         }
-        $marks = implode(',', array_fill(0, count($pros), '?'));
-        $byPro = [];
-        foreach (Db::all("SELECT * FROM services WHERE active = 1 AND pro_id IN ($marks) ORDER BY id", array_column($pros, 'id')) as $service) {
-            $byPro[$service['pro_id']][] = $service;
-        }
-        foreach ($pros as &$pro) {
-            $pro['services'] = array_slice($byPro[$pro['id']] ?? [], 0, 3);
-        }
-        return $pros;
+        $ids = array_column($pros, 'id');
+        $marks = implode(',', array_fill(0, count($ids), '?'));
+        $prices = array_column(Db::all(
+            "SELECT pro_id, MIN(price) AS price, MIN(currency) AS currency FROM services WHERE active = 1 AND price IS NOT NULL AND pro_id IN ($marks) GROUP BY pro_id",
+            $ids
+        ), null, 'pro_id');
+        // Newest work last, so it is the one that stays.
+        $photos = array_column(Db::all(
+            "SELECT p.pro_id, i.file FROM portfolio_items p JOIN portfolio_images i ON i.item_id = p.id
+             WHERE p.pro_id IN ($marks) ORDER BY p.id, i.position DESC, i.id DESC",
+            $ids
+        ), 'file', 'pro_id');
+        return array_map(fn (array $pro) => $pro + [
+            'from_price' => $prices[$pro['id']]['price'] ?? null,
+            'currency' => $prices[$pro['id']]['currency'] ?? null,
+            'cover' => $photos[$pro['id']] ?? $pro['photo'],
+        ], $pros);
     }
 
     /** "I need two dentists" searches for "two" and "dentist": filler words and common endings are dropped. */

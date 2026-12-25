@@ -77,7 +77,8 @@ final class BookingController
         Http::view('bookings/show', [
             'title' => $booking['service_title'],
             'booking' => $booking,
-            'isPro' => $booking['pro_user_id'] === $user['id'],
+            'isPro' => $isPro = $booking['pro_user_id'] === $user['id'],
+            'menuAddress' => $isPro ? '/pro/bookings' : '/bookings',
             'quote' => $quote = BookingService::currentQuote($booking['id']),
             'percent' => $quote ? Db::value('SELECT deposit_percent FROM services WHERE id = ?', [$booking['service_id']]) : 0,
             'held' => Ledger::held($booking['id']),

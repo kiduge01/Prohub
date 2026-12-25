@@ -297,6 +297,16 @@ final class JobService
         return self::withSkills([$job])[0];
     }
 
+    public static function statusLabel(array $job): string
+    {
+        return match (true) {
+            $job['status'] === 'awarded' => t('Booked'),
+            $job['status'] === 'cancelled' => t('Taken down'),
+            $job['closes_at'] <= utc_now() => t('Bidding closed'),
+            default => t('Open for bids'),
+        };
+    }
+
     /** Adds the names of the needed skills to each job, with one query for all of them. */
     private static function withSkills(array $jobs): array
     {

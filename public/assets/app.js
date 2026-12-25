@@ -1,4 +1,4 @@
-// The site works without this file. It only hides fields that do not apply and asks before removing things.
+// The site works without this file. It only hides fields that do not apply, counts skills and asks before removing things.
 
 const serviceForm = document.querySelector('[data-service-form]');
 if (serviceForm) {
@@ -10,6 +10,18 @@ if (serviceForm) {
     serviceForm.querySelector('[data-for=price]').hidden = !slot && pricing === 'quote';
   };
   serviceForm.addEventListener('change', refresh);
+  refresh();
+}
+
+// Once the most skills allowed are ticked, the others wait until one is taken off.
+const skillForm = document.querySelector('[data-max]');
+if (skillForm) {
+  const boxes = [...skillForm.querySelectorAll('[name="skills[]"]')];
+  const refresh = () => {
+    const full = boxes.filter((box) => box.checked).length >= Number(skillForm.dataset.max);
+    boxes.forEach((box) => { box.disabled = full && !box.checked; });
+  };
+  skillForm.addEventListener('change', refresh);
   refresh();
 }
 

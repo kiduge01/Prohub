@@ -11,6 +11,7 @@ use Hub\Payments\PaymentController;
 use Hub\Payments\WebhookController;
 use Hub\Profiles\ProController;
 use Hub\Profiles\PublicController;
+use Hub\Work\JobController;
 
 return function (Router $r): void {
     $r->get('/', PublicController::home(...));
@@ -28,6 +29,8 @@ return function (Router $r): void {
     $r->get('/pro', ProController::dashboard(...));
     $r->get('/pro/profile', fn () => ProController::profileForm());
     $r->post('/pro/profile', ProController::saveProfile(...));
+    $r->get('/pro/skills', fn () => ProController::skills());
+    $r->post('/pro/skills', ProController::saveSkills(...));
     $r->get('/pro/services', ProController::services(...));
     $r->get('/pro/services/{id}', fn (string $id) => ProController::serviceForm($id));
     $r->post('/pro/services/{id}', ProController::saveService(...));
@@ -42,6 +45,16 @@ return function (Router $r): void {
     $r->post('/pro/publish', ProController::publish(...));
     $r->post('/pro/unpublish', ProController::unpublish(...));
     $r->get('/pro/bookings', BookingController::forPro(...));
+    $r->get('/pro/jobs', JobController::forPro(...));
+
+    $r->get('/jobs', JobController::mine(...));
+    $r->get('/jobs/new', fn () => JobController::form());
+    $r->post('/jobs/new', JobController::post(...));
+    $r->get('/jobs/{reference}', fn (string $reference) => JobController::show($reference));
+    $r->post('/jobs/{reference}/cancel', JobController::cancel(...));
+    $r->post('/jobs/{reference}/bid', JobController::bid(...));
+    $r->post('/jobs/{reference}/withdraw', JobController::withdraw(...));
+    $r->post('/jobs/{reference}/accept', JobController::accept(...));
 
     $r->get('/book/{service}', fn (string $service) => BookingController::form($service));
     $r->post('/book/{service}', BookingController::create(...));

@@ -7,12 +7,12 @@ $canCancel = Hub\Bookings\BookingService::canCancel($booking, $isPro);
 $started = $booking['starts_at'] === null || $booking['starts_at'] <= utc_now();
 $action = '/bookings/' . $booking['reference'];
 ?>
-<div class="wrap page narrow">
+<div class="page narrow">
     <p><a href="<?= $isPro ? '/pro/bookings' : '/bookings' ?>"><?= e(t('All bookings')) ?></a></p>
-    <h1><?= e($booking['service_title']) ?></h1>
-    <p><span class="status <?= e($status) ?>"><?= e(status_label($status)) ?></span></p>
     <?php require ROOT . '/views/partials/error.php' ?>
-
+    <section class="card stack">
+    <div class="row between"><h1><?= e($booking['service_title']) ?></h1>
+        <span class="status <?= e($status) ?>"><?= e(status_label($status)) ?></span></div>
     <dl class="facts">
         <dt><?= e($isPro ? t('Client') : t('Professional')) ?></dt>
         <dd><?php if ($isPro): ?><?= e($other) ?><?php else: ?><a href="/p/<?= e($booking['slug']) ?>"><?= e($other) ?></a><?php endif ?></dd>
@@ -26,9 +26,10 @@ $action = '/bookings/' . $booking['reference'];
         <?php if ($status === 'cancelled'): ?><dt><?= e(t('Cancelled by')) ?></dt><dd><?= e(match ($booking['cancelled_by']) { null => t('Professional Hub'), $user['id'] => t('You'), default => $other }) ?><?= $booking['cancel_reason'] ? e(': ' . $booking['cancel_reason']) : '' ?></dd><?php endif ?>
         <dt><?= e(t('Reference')) ?></dt><dd><?= e($booking['reference']) ?></dd>
     </dl>
+    </section>
 
     <?php if ($status === 'quoted' && $quote): ?>
-        <section class="offer stack">
+        <section class="card stack">
             <h2><?= e($isPro ? t('Your price') : t('Their price')) ?></h2>
             <p class="amount"><?= e(money($quote['amount'], $quote['currency'])) ?></p>
             <?php if ($quote['message'] !== ''): ?><p class="preline"><?= e($quote['message']) ?></p><?php endif ?>
@@ -42,7 +43,7 @@ $action = '/bookings/' . $booking['reference'];
     <?php endif ?>
 
     <?php if ($isPro && in_array($status, ['requested', 'quoted'], true)): ?>
-        <form class="section stack" method="post" action="<?= e($action) ?>/quote">
+        <form class="card stack" method="post" action="<?= e($action) ?>/quote">
             <?= csrf_field() ?>
             <h2><?= e($status === 'requested' ? t('Send your price') : t('Change your price')) ?></h2>
             <div class="pair">
@@ -57,7 +58,7 @@ $action = '/bookings/' . $booking['reference'];
     <?php endif ?>
 
     <?php if (!$isPro && $due > 0): ?>
-        <section class="offer stack">
+        <section class="card stack">
             <h2><?= e($status === 'awaiting_payment' ? t('Pay to confirm your booking') : t('Left to pay')) ?></h2>
             <p class="amount"><?= e(money($due, $booking['currency'])) ?></p>
             <p><a class="button" href="<?= e($action) ?>/pay"><?= icon('phone') ?><?= e(t('Pay now')) ?></a></p>
@@ -67,7 +68,7 @@ $action = '/bookings/' . $booking['reference'];
     <?php if ($isPro && $status === 'awaiting_payment'): ?><p class="notice info"><?= e(t('The client agreed. Do not start until their payment arrives and this says Confirmed.')) ?></p><?php endif ?>
 
     <?php if ($isPro && $status === 'confirmed' && $started): ?>
-        <form class="offer stack" method="post" action="<?= e($action) ?>/finish">
+        <form class="card stack" method="post" action="<?= e($action) ?>/finish">
             <?= csrf_field() ?>
             <h2><?= e(t('Is the job finished?')) ?></h2>
             <?php if ($due > 0): ?>
@@ -81,13 +82,13 @@ $action = '/bookings/' . $booking['reference'];
     <?php endif ?>
 
     <?php if ($status === 'done' && $isPro): ?>
-        <section class="offer stack">
+        <section class="card stack">
             <h2><?= e(t('Show this code to the client')) ?></h2>
             <p class="amount digits"><?= e($booking['completion_code']) ?></p>
             <p><?= e(t('If they do nothing, the job completes by itself on {time}.', ['time' => local_time(gmdate('Y-m-d H:i:s', strtotime($booking['done_at'] . ' UTC') + Hub\Bookings\BookingService::RELEASE_HOURS * 3600), $booking['timezone'], 'D j M, H:i')])) ?></p>
         </section>
     <?php elseif (!$isPro && ($status === 'done' || ($status === 'confirmed' && $started && $due === 0))): ?>
-        <section class="offer stack">
+        <section class="card stack">
             <h2><?= e(t('Is the job done?')) ?></h2>
             <?php if ($status === 'done'): ?>
                 <form class="stack" method="post" action="<?= e($action) ?>/done"><?= csrf_field() ?>
@@ -105,9 +106,9 @@ $action = '/bookings/' . $booking['reference'];
     <?php endif ?>
 
     <?php if ($review): ?>
-        <section class="section"><h2><?= e($isPro ? t('Their review') : t('Your review')) ?></h2><p><b><?= e(t('{n} out of 5', ['n' => $review['stars']])) ?></b> <span class="preline"><?= e($review['comment']) ?></span></p></section>
+        <section class="card"><h2><?= e($isPro ? t('Their review') : t('Your review')) ?></h2><p><b><?= e(t('{n} out of 5', ['n' => $review['stars']])) ?></b> <span class="preline"><?= e($review['comment']) ?></span></p></section>
     <?php elseif ($status === 'completed' && !$isPro): ?>
-        <form class="section stack" method="post" action="<?= e($action) ?>/review">
+        <form class="card stack" method="post" action="<?= e($action) ?>/review">
             <?= csrf_field() ?>
             <h2><?= e(t('How was it?')) ?></h2>
             <fieldset><legend><?= e(t('From 1 (bad) to 5 (excellent)')) ?></legend>
@@ -118,7 +119,7 @@ $action = '/bookings/' . $booking['reference'];
     <?php endif ?>
 
     <?php if ($canCancel): ?>
-        <form class="section stack" method="post" action="<?= e($action) ?>/cancel" data-confirm="<?= e(t('Cancel this booking?')) ?>">
+        <form class="card stack" method="post" action="<?= e($action) ?>/cancel" data-confirm="<?= e(t('Cancel this booking?')) ?>">
             <?= csrf_field() ?>
             <label class="field"><span><?= e($isPro ? t('Cannot do it? Tell the client why (optional)') : t('Changed your mind? Say why (optional)')) ?></span><input name="reason" maxlength="255"></label>
             <button class="button plain"><?= e($status === 'confirmed' ? t('Cancel booking') : ($isPro ? t('Turn down request') : t('Cancel request'))) ?></button>
@@ -126,7 +127,7 @@ $action = '/bookings/' . $booking['reference'];
     <?php endif ?>
 
     <?php if ($held > 0 && in_array($status, ['confirmed', 'done'], true)): ?>
-        <details class="section day">
+        <details class="card stack">
             <summary><?= icon('problem') ?> <?= e(t('Something is wrong')) ?></summary>
             <form class="stack" method="post" action="<?= e($action) ?>/problem"><?= csrf_field() ?>
                 <label class="field"><span><?= e(t('What went wrong?')) ?></span><textarea name="problem" minlength="10" maxlength="2000" required><?= e($values['problem'] ?? '') ?></textarea>

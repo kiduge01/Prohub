@@ -7,8 +7,8 @@
     default => [t('That did not work'), t('Go back and try again.')],
 };
 ?>
-<div class="wrap page stack">
+<div class="page narrow"><div class="card stack">
     <h1><?= e($heading) ?></h1>
     <p><?= e($help) ?></p>
     <p><a class="button" href="/search"><?= e(t('Find a professional')) ?></a></p>
-</div>
+</div></div>

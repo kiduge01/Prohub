@@ -1,4 +1,4 @@
-<form class="wrap page narrow stack" method="post" action="/book/<?= e($service['id']) ?>">
+<div class="page narrow"><form class="card stack" method="post" action="/book/<?= e($service['id']) ?>">
     <?= csrf_field() ?>
     <p><a href="/p/<?= e($service['slug']) ?>"><?= e($service['display_name']) ?></a></p>
     <h1><?= e($service['title']) ?></h1>
@@ -13,4 +13,4 @@
             <input type="date" name="preferred_date" min="<?= e($today) ?>" value="<?= e($values['preferred_date'] ?? '') ?>"></label>
     </div>
     <button class="button"><?= icon('send') ?><?= e(t('Send request')) ?></button>
-</form>
+</form></div>

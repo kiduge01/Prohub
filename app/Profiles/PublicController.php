@@ -4,20 +4,21 @@ declare(strict_types=1);
 
 namespace Hub\Profiles;
 
+use Hub\Core\Db;
 use Hub\Core\Http;
 use Hub\Core\HttpError;
 use Hub\Core\Session;
 
 final class PublicController
 {
+    /** The landing page. People who are signed in go straight to work. */
     public static function home(): void
     {
-        Http::view('home', [
-            'title' => null,
-            'tree' => Directory::categoryTree(),
-            'regions' => Directory::regions(),
-            'pros' => Directory::newest(6),
-        ]);
+        $user = Session::user();
+        if ($user !== null) {
+            Http::redirect($user['role'] === 'pro' ? '/pro' : '/search');
+        }
+        Http::view('home', ['title' => null, 'landing' => true, 'tree' => Directory::categoryTree()]);
     }
 
     public static function search(): void
@@ -51,6 +52,8 @@ final class PublicController
             'pro' => $pro,
             'isOwner' => $isOwner,
             'services' => Directory::services($pro['id']),
+            'skills' => Skills::ofPro($pro['id']),
+            'jobsDone' => Db::value("SELECT COUNT(*) FROM bookings WHERE pro_id = ? AND status = 'completed'", [$pro['id']]),
             'portfolio' => Directory::portfolio($pro['id']),
             'reviews' => Directory::reviews($pro['id']),
         ]);

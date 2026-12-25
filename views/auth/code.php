@@ -1,4 +1,4 @@
-<div class="wrap page narrow stack">
+<div class="page narrow"><div class="card stack">
     <form class="stack" method="post" action="/login/code">
         <?= csrf_field() ?>
         <h1><?= e(t('Enter your code')) ?></h1>
@@ -13,4 +13,4 @@
         <?= csrf_field() ?><input type="hidden" name="phone" value="<?= e($phone) ?>">
         <button class="link"><?= e(t('Send a new code')) ?></button>
     </form>
-</div>
+</div></div>

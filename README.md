@@ -9,6 +9,10 @@ book them. Starting in Tanzania. Native PHP (no framework) and MySQL.
 - A page for each professional: profile, services with prices, photos of past work, working hours
 - Search by word (English or Swahili), profession and region
 - Booking a time, or asking for a price that the client accepts and that is then locked
+- Skills on each professional's page, which search also uses
+- Posting a job that needs 1 to 3 skills. Only professionals who have all of them can bid. The client
+  accepts one bid, the price is locked and it becomes a normal booking. Phone numbers stay hidden
+  until then
 - Cancelling, and SMS messages for each step
 - Hub Wallet: the client pays by mobile money, the money is held, and it reaches the professional's
   wallet when the client confirms "job done" (with a 4-digit code, a tap, or the link in the SMS).
@@ -19,10 +23,6 @@ book them. Starting in Tanzania. Native PHP (no framework) and MySQL.
 
 ## What is not built yet
 
-- **Screens for posted jobs, bids and skills.** The rules and tables are done and tested
-  (`app/Work/JobService.php`, `app/Profiles/Skills.php`), but no page uses them until the new design
-  is chosen. A client posts a job with 1 to 3 needed skills, professionals who have all of them bid,
-  and the accepted bid becomes a normal booking.
 - **Real SMS.** Messages are written to `storage/logs/sms.log`. Sign-in works only with
   `APP_ENV=local` until a Swala SMS sender is added in `app/Notifications/`.
 - **Real money has never been moved.** The Snippe connection is written from its public

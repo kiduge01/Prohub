@@ -1,4 +1,4 @@
-<div class="wrap page narrow stack">
+<div class="page narrow"><div class="card stack">
     <h1><?= e($booking['status'] === 'done' ? t('Is the job done?') : $booking['service_title']) ?></h1>
     <?php if ($booking['status'] === 'done'): ?>
         <p><?= e(t('{name} says {service} is finished.', ['name' => $booking['display_name'], 'service' => $booking['service_title']])) ?></p>
@@ -10,4 +10,4 @@
     <?php else: ?>
         <p><?= e(t('This booking has changed.')) ?> <a href="/bookings/<?= e($booking['reference']) ?>"><?= e(t('Sign in to see it')) ?></a></p>
     <?php endif ?>
-</div>
+</div></div>

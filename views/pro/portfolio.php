@@ -1,6 +1,6 @@
-<div class="wrap page">
+<div class="page">
     <?php require __DIR__ . '/tabs.php' ?>
-    <form class="narrow stack" method="post" action="/pro/portfolio" enctype="multipart/form-data">
+    <form class="card stack" method="post" action="/pro/portfolio" enctype="multipart/form-data">
         <?= csrf_field() ?>
         <h1><?= e(t('Past work')) ?></h1>
         <p><?= e(t('Clients choose people whose work they can see. Add photos of jobs you finished.')) ?></p>
@@ -12,7 +12,7 @@
         <button class="button"><?= icon('photo') ?><?= e(t('Add work')) ?></button>
     </form>
     <?php if ($items): ?>
-        <ul class="works section">
+        <ul class="works card">
             <?php foreach ($items as $item): ?>
                 <li class="work"><?php require ROOT . '/views/partials/work.php' ?>
                     <form method="post" action="/pro/portfolio/<?= e($item['id']) ?>/remove" data-confirm="<?= e(t('Remove {title} and its photos?', ['title' => $item['title']])) ?>"><?= csrf_field() ?><button class="link danger"><?= icon('remove') ?><?= e(t('Remove')) ?></button></form></li>

@@ -1,4 +1,4 @@
-<form class="wrap page narrow stack" method="post" action="/book/<?= e($service['id']) ?>">
+<div class="page narrow"><form class="card stack" method="post" action="/book/<?= e($service['id']) ?>">
     <?= csrf_field() ?>
     <p><a href="/p/<?= e($service['slug']) ?>"><?= e($service['display_name']) ?></a></p>
     <h1><?= e($service['title']) ?></h1>
@@ -9,7 +9,7 @@
             <legend><?= e(t('Pick a time')) ?></legend>
             <?php $chosen = $values['starts_at'] ?? null; $first = array_key_first($days) ?>
             <?php foreach ($days as $date => $times): ?>
-                <details class="day"<?= $date === $first || in_array($chosen, $times, true) ? ' open' : '' ?>>
+                <details class="fold"<?= $date === $first || in_array($chosen, $times, true) ? ' open' : '' ?>>
                     <summary><?= e(date('l j F', strtotime($date))) ?></summary>
                     <div class="times">
                         <?php foreach ($times as $time): ?>
@@ -26,4 +26,4 @@
     <?php else: ?>
         <p class="notice info"><?= e(t('There are no free times in the next three weeks. Check again later.')) ?></p>
     <?php endif ?>
-</form>
+</form></div>

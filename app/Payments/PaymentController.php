@@ -45,7 +45,7 @@ final class PaymentController
 
     public static function wallet(?RuleError $error = null): void
     {
-        $user = self::requireProfile();
+        $user = Session::requireProfile();
         $limit = Db::setting($user['country_code'], 'wallet_debt_limit');
         Http::view('wallet/show', [
             'title' => t('Wallet'),
@@ -98,7 +98,7 @@ final class PaymentController
 
     private static function change(callable $work, ?string $success): void
     {
-        $user = self::requireProfile();
+        $user = Session::requireProfile();
         try {
             $work($user);
         } catch (RuleError $error) {
@@ -109,14 +109,5 @@ final class PaymentController
             Session::flash($success);
         }
         Http::redirect('/pro/wallet');
-    }
-
-    private static function requireProfile(): array
-    {
-        $user = Session::requirePro();
-        if ($user['pro_id'] === null) {
-            Http::redirect('/pro/profile');
-        }
-        return $user;
     }
 }

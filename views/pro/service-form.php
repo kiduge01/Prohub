@@ -2,9 +2,9 @@
 $style = $values['booking_style'] ?? 'quote';
 $pricing = $values['pricing'] ?? 'from';
 ?>
-<div class="wrap page">
+<div class="page">
     <?php require __DIR__ . '/tabs.php' ?>
-    <form class="narrow stack" method="post" action="/pro/services/<?= e($id) ?>" data-service-form>
+    <form class="card stack" method="post" action="/pro/services/<?= e($id) ?>" data-service-form>
         <?= csrf_field() ?>
         <h1><?= e($title) ?></h1>
         <?php require ROOT . '/views/partials/error.php' ?>

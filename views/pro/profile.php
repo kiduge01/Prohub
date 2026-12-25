@@ -1,6 +1,6 @@
-<div class="wrap page">
+<div class="page">
     <?php if ($user['pro_id'] !== null) { require __DIR__ . '/tabs.php'; } ?>
-    <form class="narrow stack" method="post" action="/pro/profile" enctype="multipart/form-data">
+    <form class="card stack" method="post" action="/pro/profile" enctype="multipart/form-data">
         <?= csrf_field() ?>
         <h1><?= e($user['pro_id'] === null ? t('Start your page') : t('Profile')) ?></h1>
         <?php require ROOT . '/views/partials/error.php' ?>
