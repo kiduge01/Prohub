@@ -30,3 +30,9 @@ document.addEventListener('submit', (event) => {
 window.addEventListener('pageshow', () => {
   document.querySelectorAll('button:disabled').forEach((button) => { button.disabled = false; });
 });
+
+// Waiting for a mobile money approval: look again every few seconds.
+const waiting = document.querySelector('[data-refresh]');
+if (waiting) {
+  setTimeout(() => window.location.reload(), Number(waiting.dataset.refresh) * 1000);
+}

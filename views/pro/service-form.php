@@ -35,7 +35,9 @@ $pricing = $values['pricing'] ?? 'from';
             <input type="number" name="duration_minutes" min="15" max="600" step="5" value="<?= e($values['duration_minutes'] ?? 60) ?>"></label>
         <label class="field"><span><?= e(t('Deposit, percent of the price')) ?></span>
             <input type="number" name="deposit_percent" min="0" max="<?= e($maxDeposit) ?>" value="<?= e($values['deposit_percent'] ?? 0) ?>">
-            <small><?= e(t('Used once online payment opens. Until then clients pay you in cash and no deposit is taken.')) ?></small></label>
+            <small><?= e(Hub\Payments\Payments::gateway()
+                ? t('Clients pay this by mobile money when they book, also for cash jobs. We hold it until the job is done.')
+                : t('Used once online payment opens. Until then clients pay you in cash and no deposit is taken.')) ?></small></label>
         <button class="button"><?= e(t('Save service')) ?></button>
     </form>
 </div>

@@ -90,6 +90,15 @@ final class Session
         return $user;
     }
 
+    public static function requireAdmin(): array
+    {
+        $user = self::requireUser();
+        if ($user['role'] !== 'admin') {
+            throw new HttpError(404);
+        }
+        return $user;
+    }
+
     public static function flash(string $message, string $kind = 'ok'): void
     {
         $_SESSION['flash'] = ['message' => $message, 'kind' => $kind];

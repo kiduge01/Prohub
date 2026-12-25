@@ -19,6 +19,12 @@ final class Router
         $this->routes[] = ['POST', $path, $action];
     }
 
+    /** For other computers calling us, such as a payment provider. The action checks who is calling. */
+    public function hook(string $path, callable $action): void
+    {
+        $this->routes[] = ['HOOK', $path, $action];
+    }
+
     public function run(string $method, string $uri): void
     {
         $path = rawurldecode((string) parse_url($uri, PHP_URL_PATH));
@@ -32,6 +38,10 @@ final class Router
                 continue;
             }
             $pathExists = true;
+            if ($routeMethod === 'HOOK' && $method === 'POST') {
+                $action();
+                return;
+            }
             if ($routeMethod === $method) {
                 if ($method === 'POST') {
                     // PHP empties $_POST when a form is bigger than post_max_size.

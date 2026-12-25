@@ -10,17 +10,33 @@ book them. Starting in Tanzania. Native PHP (no framework) and MySQL.
 - Search by word (English or Swahili), profession and region
 - Booking a time, or asking for a price that the client accepts and that is then locked
 - Cancelling, and SMS messages for each step
+- Hub Wallet: the client pays by mobile money, the money is held, and it reaches the professional's
+  wallet when the client confirms "job done" (with a 4-digit code, a tap, or the link in the SMS).
+  If the client does nothing for 24 hours it is released by itself
+- Deposits, cash jobs, commission, cash-out to mobile money, top-up, refunds
+- Reporting a problem, which freezes only that job, and an admin page to settle it
+- Reviews, only from clients whose job was completed
 
 ## What is not built yet
 
 - **Real SMS.** Messages are written to `storage/logs/sms.log`. Sign-in works only with
   `APP_ENV=local` until a Swala SMS sender is added in `app/Notifications/`.
-- **Payments and the Hub Wallet** (Snippe), "job done" codes, reviews, subscriptions and the admin
-  pages. Their tables exist; every booking is a cash booking for now.
-- **Email** (Resend), Swahili screens and hosting setup.
+- **Real money has never been moved.** The Snippe connection is written from its public
+  documentation and has not been tried against the live service. Test it with small amounts first.
+- Subscriptions, email (Resend), Swahili screens and hosting setup.
 
-Commission, minimum price, maximum deposit, wallet debt limit and cash-out fee are empty in the
-`settings` table because they are not decided. An empty value means that rule is off.
+## Payments
+
+`PAYMENT_DRIVER` in `.env` is empty (cash bookings only), `test` (pretend payments, local only) or
+`snippe` (real money). For Snippe, also set the API key and the webhook secret, and give Snippe the
+address `https://your-site/webhooks/snippe`.
+
+`php bin/worker.php` must be running. It sends SMS, sends cash-outs and refunds, cancels bookings
+that were not paid in time and releases money after 24 hours.
+
+`php bin/make-admin.php 07XXXXXXXX "Name"` makes an admin, who can then open `/admin` to settle
+problems, verify professionals and set commission, prices, deposit, debt limit and cash-out fee.
+An empty number means that rule is off. They are all empty until someone decides them.
 
 ## Run it on your computer
 
@@ -33,7 +49,7 @@ You need PHP 8.1 or newer with pdo_mysql, gd, exif, intl, mbstring, and MySQL 8.
 5. `bin/serve.sh`, then open http://localhost:8000. On Windows:
    `php -d upload_max_filesize=12M -d post_max_size=64M -S localhost:8000 -t public public/index.php`
 
-In local mode the sign-in code is shown on the screen. `php bin/worker.php` sends queued messages.
+In local mode the sign-in code is shown on the screen.
 
 ## Tests
 
@@ -48,7 +64,7 @@ Create a second database called `hub_test`, then:
 | --- | --- |
 | `public/` | The only folder the web server may show. `index.php` receives every request. |
 | `app/routes.php` | Every address on the site and the code that answers it |
-| `app/Accounts`, `Profiles`, `Bookings`, `Notifications` | One module each, holding the rules |
+| `app/Accounts`, `Profiles`, `Bookings`, `Payments`, `Notifications`, `Admin` | One module each, holding the rules |
 | `app/Core` | Database, sessions, routing, photos |
 | `views/` | The screens |
 | `database/migrations/` | Tables and starting data. Add a new numbered file; never edit one that has run. |

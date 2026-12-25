@@ -4,52 +4,48 @@ declare(strict_types=1);
 
 namespace Hub\Bookings;
 
+use Hub\Core\Config;
 use Hub\Core\Db;
 use Hub\Core\HttpError;
 use Hub\Core\RuleError;
 use Hub\Notifications\Notifier;
+use Hub\Payments\Ledger;
+use Hub\Payments\Payments;
+use Hub\Payments\Payouts;
 use Hub\Profiles\ProfileService;
 
 /**
  * Every change to a booking happens here, inside a transaction that locks the booking,
  * so two people pressing buttons at the same moment cannot leave it half changed.
- *
- * Online payment is not connected yet, so every booking is a cash booking and no deposit
- * is taken. When it is, an online booking will wait for the payment before 'confirmed'.
  */
 final class BookingService
 {
     private const MAX_OPEN_REQUESTS = 10;
+    private const PAY_MINUTES_SLOT = 15;
+    private const PAY_DAYS_QUOTE = 3;
+    public const RELEASE_HOURS = 24;
 
     /** Returns the booking reference. $startsAt is a UTC time from Slots::free(). */
-    public static function bookSlot(array $client, int $serviceId, string $startsAt, string $details): string
+    public static function bookSlot(array $client, int $serviceId, string $startsAt, string $details, string $method = 'cash'): string
     {
-        return Db::transaction(function () use ($client, $serviceId, $startsAt, $details): string {
+        return Db::transaction(function () use ($client, $serviceId, $startsAt, $details, $method): string {
             // Lock the pro first: bookings for one pro are made one at a time.
             Db::run('SELECT p.id FROM pro_profiles p JOIN services s ON s.pro_id = p.id WHERE s.id = ? FOR UPDATE', [$serviceId]);
             $service = self::bookable($client, $serviceId, 'slot');
             self::checkText($details, 0, t('Keep the note under 2,000 characters.'));
 
+            self::cancelUnpaid($service['pro_id']);
             $free = Slots::free($service['pro_id'], $service['duration_minutes'], $service['timezone']);
             if (!in_array($startsAt, array_merge([], ...array_values($free)), true)) {
                 throw new RuleError(t('That time is no longer free. Choose another one.'));
             }
             $reference = self::create($client, $service, [
-                'status' => 'confirmed',
-                'agreed_price' => $service['price'],
+                ...self::terms($service['pro_id'], $service['price'], $service['deposit_percent'], $method, self::PAY_MINUTES_SLOT * 60),
                 'starts_at' => $startsAt,
                 'ends_at' => gmdate('Y-m-d H:i:s', strtotime($startsAt . ' UTC') + $service['duration_minutes'] * 60),
                 'details' => $details,
             ]);
-            $when = local_time($startsAt, $service['timezone'], 'D j M, H:i');
-            Notifier::queueSms($service['pro_user_id'], 'slot_booked_pro', t(
-                'New booking {ref}: {name} booked {service} on {when}.',
-                ['ref' => $reference, 'name' => $client['name'], 'service' => $service['title'], 'when' => $when]
-            ));
-            Notifier::queueSms($client['id'], 'slot_booked_client', t(
-                'Booking {ref} is confirmed: {service} with {name} on {when}. Pay {price} in cash.',
-                ['ref' => $reference, 'name' => $service['display_name'], 'service' => $service['title'], 'when' => $when, 'price' => money($service['price'], $service['currency'])]
-            ));
+            self::ifConfirmed($reference);
             return $reference;
         });
     }
@@ -123,9 +119,9 @@ final class BookingService
     }
 
     /** $quoteId is the price the client was looking at, so a newer one is never accepted by mistake. */
-    public static function acceptQuote(array $user, string $reference, int $quoteId): void
+    public static function acceptQuote(array $user, string $reference, int $quoteId, string $method = 'cash'): void
     {
-        Db::transaction(function () use ($user, $reference, $quoteId): void {
+        Db::transaction(function () use ($user, $reference, $quoteId, $method): void {
             $booking = self::locked($user, $reference, 'client', ['quoted']);
             $quote = self::currentQuote($booking['id']);
             if ($quote === null || $quote['id'] !== $quoteId) {
@@ -135,28 +131,43 @@ final class BookingService
                 throw new RuleError(t('This price has expired. Ask the professional to send it again.'));
             }
             Db::update('quotes', $quote['id'], ['status' => 'accepted']);
-            self::change($booking, ['status' => 'confirmed', 'agreed_price' => $quote['amount']]);
-            Notifier::queueSms($booking['pro_user_id'], 'quote_accepted', t(
-                '{name} accepted {price} for {service}. Ref {ref}.',
-                ['name' => $booking['client_name'], 'price' => money($quote['amount'], $quote['currency']), 'service' => $booking['service_title'], 'ref' => $reference]
-            ));
+            $percent = Db::value('SELECT deposit_percent FROM services WHERE id = ?', [$booking['service_id']]);
+            self::change($booking, self::terms($booking['pro_id'], $quote['amount'], $percent, $method, self::PAY_DAYS_QUOTE * 86400));
+            self::ifConfirmed($reference);
         });
     }
 
-    /** Either side can cancel until the job is done. */
+    /**
+     * The pro can cancel until the job is finished, and the client then gets everything back.
+     * A client gets everything back too, but not once a booked time has started, and not by
+     * themselves on a paid job without a set time: the work may already be done, so they
+     * report a problem instead.
+     */
+    public static function canCancel(array $booking, bool $isPro): bool
+    {
+        if (in_array($booking['status'], ['requested', 'quoted', 'awaiting_payment'], true)) {
+            return true;
+        }
+        if ($booking['status'] !== 'confirmed' || ($booking['starts_at'] !== null && $booking['starts_at'] <= utc_now())) {
+            return false;
+        }
+        return $isPro || $booking['starts_at'] !== null || Ledger::held($booking['id']) === 0;
+    }
+
     public static function cancel(array $user, string $reference, string $reason): void
     {
         if (mb_strlen($reason) > 255) {
             throw new RuleError(t('Keep the reason under 255 characters.'));
         }
         Db::transaction(function () use ($user, $reference, $reason): void {
-            $booking = self::locked($user, $reference, null, ['requested', 'quoted', 'confirmed']);
-            if ($booking['starts_at'] !== null && $booking['starts_at'] <= utc_now()) {
-                throw new RuleError(t('This booking has already started, so it cannot be cancelled here.'));
+            $booking = self::locked($user, $reference, null, ['requested', 'quoted', 'awaiting_payment', 'confirmed']);
+            $byClient = $user['id'] === $booking['client_id'];
+            if (!self::canCancel($booking, !$byClient)) {
+                throw new RuleError(t('This booking can no longer be cancelled here. Report a problem instead.'));
             }
             Db::run("UPDATE quotes SET status = 'declined' WHERE booking_id = ? AND status = 'sent'", [$booking['id']]);
+            Payouts::refund($booking, Ledger::held($booking['id']));
             self::change($booking, ['status' => 'cancelled', 'cancelled_by' => $user['id'], 'cancel_reason' => $reason ?: null]);
-            $byClient = $user['id'] === $booking['client_id'];
             Notifier::queueSms($byClient ? $booking['pro_user_id'] : $booking['client_id'], 'booking_cancelled', t(
                 '{name} cancelled {service}. Ref {ref}.',
                 ['name' => $byClient ? $booking['client_name'] : $booking['display_name'], 'service' => $booking['service_title'], 'ref' => $reference]
@@ -164,10 +175,214 @@ final class BookingService
         });
     }
 
+    /** Called with the booking locked, right after a payment was added to the held money. */
+    public static function paymentArrived(array $booking): void
+    {
+        if ($booking['status'] === 'awaiting_payment' && Payments::due($booking) === 0) {
+            self::change($booking, ['status' => 'confirmed', 'pay_by' => null]);
+            self::ifConfirmed($booking['reference']);
+        } elseif (in_array($booking['status'], ['cancelled', 'completed'], true)) {
+            // Too late to be used, so it goes straight back.
+            Payouts::refund($booking, Ledger::held($booking['id']));
+        }
+    }
+
+    /** Frees time slots and quotes that were accepted but not paid in time. */
+    public static function cancelUnpaid(?int $proId = null): void
+    {
+        $late = Db::all("SELECT id FROM bookings WHERE status = 'awaiting_payment' AND pay_by < ?" . ($proId ? ' AND pro_id = ' . $proId : '') . ' LIMIT 100', [utc_now()]);
+        $work = function (int $id): void {
+            $booking = self::lockById($id);
+            if ($booking['status'] === 'awaiting_payment' && $booking['pay_by'] < utc_now()) {
+                Payouts::refund($booking, Ledger::held($id));
+                self::change($booking, ['status' => 'cancelled', 'cancel_reason' => t('Not paid in time')]);
+            }
+        };
+        foreach ($late as $row) {
+            // Inside bookSlot() a transaction is already open.
+            Db::pdo()->inTransaction() ? $work($row['id']) : Db::transaction(fn () => $work($row['id']));
+        }
+    }
+
+    /**
+     * The pro says the job is finished. This makes the 4-digit code and starts the 24 hours.
+     * $restInCash: the client paid what was left in cash instead of online.
+     */
+    public static function finish(array $user, string $reference, bool $restInCash): void
+    {
+        Db::transaction(function () use ($user, $reference, $restInCash): void {
+            $booking = self::locked($user, $reference, 'pro', ['confirmed']);
+            self::checkStarted($booking);
+            if (Payments::due($booking) > 0) {
+                if (!$restInCash) {
+                    throw new RuleError(t('The client still has {price} to pay online. Ask them to pay it, or tick that they paid it in cash.', ['price' => money(Payments::due($booking), $booking['currency'])]));
+                }
+                $booking['pay_method'] = 'cash';
+            }
+            $token = bin2hex(random_bytes(16));
+            self::change($booking, [
+                'status' => 'done', 'pay_method' => $booking['pay_method'], 'done_at' => utc_now(), 'done_token' => $token,
+                'completion_code' => str_pad((string) random_int(0, 9999), 4, '0', STR_PAD_LEFT),
+            ]);
+            Notifier::queueSms($booking['client_id'], 'job_finished', t(
+                '{name} says {service} is finished. Confirm here: {link} If something is wrong, sign in and report it within 24 hours.',
+                ['name' => $booking['display_name'], 'service' => $booking['service_title'], 'link' => rtrim(Config::get('APP_URL'), '/') . "/done/$token"]
+            ));
+        });
+    }
+
+    /** The client agrees. $code is what the pro showed them, or null when they tap "Job done" without it. */
+    public static function confirmDone(array $user, string $reference, ?string $code): void
+    {
+        Db::transaction(function () use ($user, $reference, $code): void {
+            $booking = self::locked($user, $reference, 'client', ['confirmed', 'done']);
+            if ($booking['status'] === 'confirmed') {
+                self::checkStarted($booking);
+                if (Payments::due($booking) > 0) {
+                    throw new RuleError(t('Pay the remaining {price} first.', ['price' => money(Payments::due($booking), $booking['currency'])]));
+                }
+            }
+            if ($code !== null && $code !== $booking['completion_code']) {
+                throw new RuleError(t('That code does not match. Check it with the professional.'));
+            }
+            self::complete($booking);
+        });
+    }
+
+    /** The booking behind a "job done" link from an SMS. The long random token stands in for signing in. */
+    public static function findByToken(string $token): array
+    {
+        $id = Db::value('SELECT id FROM bookings WHERE done_token = ?', [$token]) ?? throw new HttpError(404);
+        return self::byId($id);
+    }
+
+    public static function confirmDoneByToken(string $token): void
+    {
+        $id = self::findByToken($token)['id'];
+        Db::transaction(function () use ($id): void {
+            $booking = self::lockById($id);
+            if ($booking['status'] === 'done') {
+                self::complete($booking);
+            }
+        });
+    }
+
+    /** Worker step: a client who says nothing for 24 hours has agreed. */
+    public static function releaseOverdue(): void
+    {
+        $limit = gmdate('Y-m-d H:i:s', time() - self::RELEASE_HOURS * 3600);
+        foreach (Db::all("SELECT id FROM bookings WHERE status = 'done' AND done_at <= ? LIMIT 100", [$limit]) as $row) {
+            Db::transaction(function () use ($row): void {
+                $booking = self::lockById($row['id']);
+                if ($booking['status'] === 'done') {
+                    self::complete($booking);
+                }
+            });
+        }
+    }
+
+    /** Freezes this job's money until an admin decides. Only for jobs with money held. */
+    public static function reportProblem(array $user, string $reference, string $reason): void
+    {
+        self::checkText($reason, 10, t('Say what went wrong in a sentence or more, up to 2,000 characters.'));
+        Db::transaction(function () use ($user, $reference, $reason): void {
+            $booking = self::locked($user, $reference, null, ['confirmed', 'done']);
+            if (Ledger::held($booking['id']) === 0) {
+                throw new RuleError(t('No money is held for this job, so there is nothing to freeze.'));
+            }
+            self::change($booking, ['status' => 'disputed']);
+            Db::insert('disputes', ['booking_id' => $booking['id'], 'opened_by' => $user['id'], 'reason' => $reason, 'created_at' => utc_now()]);
+            $byClient = $user['id'] === $booking['client_id'];
+            Notifier::queueSms($byClient ? $booking['pro_user_id'] : $booking['client_id'], 'problem_reported', t(
+                'A problem was reported on {service}, ref {ref}. The money for this job is on hold while we look into it.',
+                ['service' => $booking['service_title'], 'ref' => $reference]
+            ));
+        });
+    }
+
+    public static function openSystemDispute(array $booking, string $reason): void
+    {
+        if (in_array($booking['status'], ['awaiting_payment', 'confirmed', 'done'], true)) {
+            self::change($booking, ['status' => 'disputed', 'pay_by' => null]);
+        }
+        Db::insert('disputes', ['booking_id' => $booking['id'], 'opened_by' => null, 'reason' => $reason, 'created_at' => utc_now()]);
+    }
+
+    /** An admin splits the held money: $refund to the client, the rest to the pro less commission. */
+    public static function resolveProblem(array $admin, int $disputeId, ?int $refund, string $note): void
+    {
+        self::checkText($note, 5, t('Write a short note on why you decided this.'));
+        $bookingId = Db::value('SELECT booking_id FROM disputes WHERE id = ?', [$disputeId]) ?? throw new HttpError(404);
+        Db::transaction(function () use ($admin, $disputeId, $bookingId, $refund, $note): void {
+            $booking = self::lockById($bookingId);
+            if (Db::value('SELECT status FROM disputes WHERE id = ? FOR UPDATE', [$disputeId]) !== 'open') {
+                throw new RuleError(t('This problem is already settled.'));
+            }
+            $held = Ledger::held($booking['id']);
+            if ($refund === null || $refund > $held) {
+                throw new RuleError(t('The refund must be from 0 to {price}.', ['price' => money($held, $booking['currency'])]));
+            }
+            Payouts::refund($booking, $refund);
+            Ledger::release($booking, $held - $refund);
+            Db::update('disputes', $disputeId, [
+                'status' => 'resolved', 'refund_amount' => $refund, 'note' => $note, 'resolved_by' => $admin['id'], 'resolved_at' => utc_now(),
+            ]);
+            if ($booking['status'] === 'disputed') {
+                $allBack = $refund === $held;
+                self::change($booking, $allBack
+                    ? ['status' => 'cancelled', 'cancel_reason' => t('Refunded after a problem was reported')]
+                    : ['status' => 'completed', 'completed_at' => utc_now()]);
+            }
+            foreach ([$booking['client_id'], $booking['pro_user_id']] as $person) {
+                Notifier::queueSms($person, 'problem_settled', t(
+                    'The problem on {service}, ref {ref}, is settled. {refund} goes back to the client and {rest} to the professional, before commission.',
+                    ['service' => $booking['service_title'], 'ref' => $booking['reference'], 'refund' => money($refund, $booking['currency']), 'rest' => money($held - $refund, $booking['currency'])]
+                ));
+            }
+        });
+    }
+
+    /** One review per finished job, by its client. */
+    public static function review(array $user, string $reference, ?int $stars, string $comment): void
+    {
+        self::checkText($comment, 0, t('Keep the review under 2,000 characters.'));
+        if ($stars === null || $stars < 1 || $stars > 5) {
+            throw new RuleError(t('Choose from 1 to 5.'));
+        }
+        Db::transaction(function () use ($user, $reference, $stars, $comment): void {
+            $booking = self::locked($user, $reference, 'client', ['completed']);
+            if (self::reviewOf($booking['id'])) {
+                throw new RuleError(t('You have already reviewed this job.'));
+            }
+            Db::insert('reviews', ['booking_id' => $booking['id'], 'stars' => $stars, 'comment' => $comment, 'created_at' => utc_now()]);
+        });
+    }
+
+    public static function reviewOf(int $bookingId): ?array
+    {
+        return Db::one('SELECT * FROM reviews WHERE booking_id = ?', [$bookingId]);
+    }
+
     /** A booking as one of its two people sees it. Anyone else gets "not found". */
     public static function find(array $user, string $reference): array
     {
-        $booking = Db::one(
+        $booking = self::byId((int) Db::value('SELECT id FROM bookings WHERE reference = ?', [$reference]));
+        if (!in_array($user['id'], [$booking['client_id'], $booking['pro_user_id']], true)) {
+            throw new HttpError(404);
+        }
+        return $booking;
+    }
+
+    /** Locks a booking until the transaction ends, then reads it fresh. */
+    public static function lockById(int $id): array
+    {
+        Db::run('SELECT id FROM bookings WHERE id = ? FOR UPDATE', [$id]);
+        return self::byId($id);
+    }
+
+    private static function byId(int $id): array
+    {
+        return Db::one(
             'SELECT b.*, p.user_id AS pro_user_id, p.display_name, p.slug, pu.phone AS pro_phone,
                 cu.name AS client_name, cu.phone AS client_phone, c.timezone
              FROM bookings b
@@ -175,10 +390,9 @@ final class BookingService
              JOIN users pu ON pu.id = p.user_id
              JOIN users cu ON cu.id = b.client_id
              JOIN countries c ON c.code = pu.country_code
-             WHERE b.reference = ? AND (b.client_id = ? OR p.user_id = ?)',
-            [$reference, $user['id'], $user['id']]
-        );
-        return $booking ?? throw new HttpError(404);
+             WHERE b.id = ?',
+            [$id]
+        ) ?? throw new HttpError(404);
     }
 
     public static function currentQuote(int $bookingId): ?array
@@ -190,7 +404,7 @@ final class BookingService
     public static function bookable(array $client, int $serviceId, string $style): array
     {
         $service = Db::one(
-            'SELECT s.*, p.user_id AS pro_user_id, p.display_name, p.slug, c.timezone
+            'SELECT s.*, p.user_id AS pro_user_id, p.display_name, p.slug, c.timezone, c.code AS country
              FROM services s
              JOIN pro_profiles p ON p.id = s.pro_id
              JOIN regions r ON r.id = p.region_id
@@ -203,6 +417,9 @@ final class BookingService
         }
         if ($service['pro_user_id'] === $client['id']) {
             throw new RuleError(t('This is your own service, so you cannot book it.'));
+        }
+        if (Ledger::overDebtLimit($service['pro_id'], $service['country'])) {
+            throw new RuleError(t('{name} is not taking new bookings right now.', ['name' => $service['display_name']]));
         }
         return $service;
     }
@@ -223,7 +440,7 @@ final class BookingService
             'service_id' => $service['id'],
             'service_title' => $service['title'],
             'style' => $service['booking_style'],
-            'pay_method' => 'cash',
+            'pay_method' => 'cash', // Replaced when the price is agreed.
             'currency' => $service['currency'],
             'created_at' => utc_now(),
             'updated_at' => utc_now(),
@@ -231,7 +448,8 @@ final class BookingService
         return $reference;
     }
 
-    private static function locked(array $user, string $reference, ?string $side, array $statuses): array
+    /** The booking, locked, after checking who is asking and that its status allows the change. */
+    public static function locked(array $user, string $reference, ?string $side, array $statuses): array
     {
         Db::run('SELECT id FROM bookings WHERE reference = ? FOR UPDATE', [$reference]);
         $booking = self::find($user, $reference);
@@ -243,6 +461,67 @@ final class BookingService
             throw new RuleError(t('This booking has changed. Check its status below.'));
         }
         return $booking;
+    }
+
+    /** What gets locked into a booking when its price is agreed. */
+    private static function terms(int $proId, int $price, int $depositPercent, string $method, int $secondsToPay): array
+    {
+        $method = $method === 'online' && Payments::canPayOnline($price) ? 'online' : 'cash';
+        $due = Payments::dueFirst($price, $depositPercent, $method);
+        return [
+            'status' => $due > 0 ? 'awaiting_payment' : 'confirmed',
+            'pay_method' => $method,
+            'agreed_price' => $price,
+            'deposit_amount' => $due,
+            'commission_bps' => Ledger::rate($proId),
+            'pay_by' => $due > 0 ? gmdate('Y-m-d H:i:s', time() + $secondsToPay) : null,
+        ];
+    }
+
+    /** Tells both people, once, when a booking becomes confirmed. */
+    private static function ifConfirmed(string $reference): void
+    {
+        $booking = self::byId((int) Db::value('SELECT id FROM bookings WHERE reference = ?', [$reference]));
+        if ($booking['status'] !== 'confirmed') {
+            return;
+        }
+        $service = $booking['service_title'];
+        $price = money($booking['agreed_price'], $booking['currency']);
+        $when = $booking['starts_at'] ? t(' on {time}', ['time' => local_time($booking['starts_at'], $booking['timezone'], 'D j M, H:i')]) : '';
+        Notifier::queueSms($booking['pro_user_id'], 'booked_pro', t(
+            'Booking {ref} is confirmed: {service} for {name}{when}, {price}.',
+            ['ref' => $reference, 'name' => $booking['client_name'], 'service' => $service, 'when' => $when, 'price' => $price]
+        ));
+        $left = $booking['agreed_price'] - Payments::paidFor($booking['id']);
+        $pay = match (true) {
+            $left === 0 => t('It is paid, and we hold the money until the job is done.'),
+            $booking['pay_method'] === 'online' => t('Pay the remaining {price} online before the job ends.', ['price' => money($left, $booking['currency'])]),
+            default => t('Pay {price} in cash.', ['price' => money($left, $booking['currency'])]),
+        };
+        Notifier::queueSms($booking['client_id'], 'booked_client', t(
+            'Booking {ref} is confirmed: {service} with {name}{when}. {pay}',
+            ['ref' => $reference, 'name' => $booking['display_name'], 'service' => $service, 'when' => $when, 'pay' => $pay]
+        ));
+    }
+
+    /** Pays the pro what is held, and takes commission on the whole agreed price, cash part included. */
+    private static function complete(array $booking): void
+    {
+        $held = Ledger::held($booking['id']);
+        Ledger::release($booking, $held);
+        $onCash = Ledger::commission($booking['agreed_price'], $booking['commission_bps']) - Ledger::commission($held, $booking['commission_bps']);
+        Ledger::add($booking['pro_id'], $booking['id'], 'available', 'cash_commission', -$onCash, $booking['currency']);
+        self::change($booking, ['status' => 'completed', 'completed_at' => utc_now()]);
+        Notifier::queueSms($booking['pro_user_id'], 'job_completed', $held > 0
+            ? t('{service} is complete. {price} is in your wallet. Ref {ref}.', ['service' => $booking['service_title'], 'price' => money($held - Ledger::commission($held, $booking['commission_bps']), $booking['currency']), 'ref' => $booking['reference']])
+            : t('{service} is complete. Ref {ref}.', ['service' => $booking['service_title'], 'ref' => $booking['reference']]));
+    }
+
+    private static function checkStarted(array $booking): void
+    {
+        if ($booking['starts_at'] !== null && $booking['starts_at'] > utc_now()) {
+            throw new RuleError(t('This booking has not started yet.'));
+        }
     }
 
     private static function change(array $booking, array $row): void

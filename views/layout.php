@@ -17,6 +17,7 @@
             <a href="/search"><?= icon('search') ?><?= e(t('Find a professional')) ?></a>
             <?php if ($user): ?>
                 <?php if ($user['role'] === 'pro'): ?><a href="/pro"><?= icon('user') ?><?= e(t('Your page')) ?></a><?php endif ?>
+                <?php if ($user['role'] === 'admin'): ?><a href="/admin"><?= icon('verified') ?><?= e(t('Admin')) ?></a><?php endif ?>
                 <a href="/bookings"><?= icon('calendar') ?><?= e(t('Your bookings')) ?></a>
                 <form method="post" action="/logout"><?= csrf_field() ?><button class="link"><?= icon('logout') ?><?= e(t('Sign out')) ?></button></form>
             <?php else: ?>

@@ -54,6 +54,7 @@
     <?php if ($reviews): ?>
         <section class="section">
             <h2><?= e(t('Reviews')) ?></h2>
+            <?php if (count($reviews) > 1): ?><p><?= e(t('{n} out of 5 on average', ['n' => number_format(array_sum(array_column($reviews, 'stars')) / count($reviews), 1)])) ?></p><?php endif ?>
             <ul class="rows">
                 <?php foreach ($reviews as $review): ?>
                     <li>

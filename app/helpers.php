@@ -74,10 +74,11 @@ function status_label(string $status): string
     return match ($status) {
         'requested' => t('Waiting for a price'),
         'quoted' => t('Price sent'),
+        'awaiting_payment' => t('Waiting for payment'),
         'confirmed' => t('Confirmed'),
-        'done' => t('Done'),
+        'done' => t('Finished, waiting for the client'),
         'completed' => t('Completed'),
         'cancelled' => t('Cancelled'),
-        'disputed' => t('Disputed'),
+        'disputed' => t('Problem reported'),
     };
 }

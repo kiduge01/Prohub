@@ -8,6 +8,8 @@ declare(strict_types=1);
 
 putenv('APP_ENV=local');
 putenv('SMS_DRIVER=log');
+putenv('PAYMENT_DRIVER=test');
+putenv('SNIPPE_WEBHOOK_SECRET=test-secret');
 putenv('DB_NAME=' . (getenv('TEST_DB_NAME') ?: 'hub_test'));
 require dirname(__DIR__) . '/app/bootstrap.php';
 
@@ -18,6 +20,12 @@ use Hub\Bookings\Slots;
 use Hub\Core\Db;
 use Hub\Core\HttpError;
 use Hub\Core\RuleError;
+use Hub\Payments\Jobs;
+use Hub\Payments\Ledger;
+use Hub\Payments\Payments;
+use Hub\Payments\Payouts;
+use Hub\Payments\SnippeGateway;
+use Hub\Payments\WebhookController;
 use Hub\Profiles\Directory;
 use Hub\Profiles\ProfileService;
 
@@ -94,6 +102,41 @@ function quoteSetup(): array
 function booking(string $reference): array
 {
     return Db::one('SELECT * FROM bookings WHERE reference = ?', [$reference]);
+}
+
+function setting(string $name, int $value): void
+{
+    Db::run('UPDATE settings SET value = ? WHERE name = ?', [$value, $name]);
+}
+
+/** A price request accepted at 100,000 with 10% commission. Returns [pro, client, reference]. */
+function agreed(string $method, int $depositPercent = 0): array
+{
+    setting('commission_bps_new', 1000);
+    [$pro, $client, $ref, $service] = quoteSetup();
+    Db::update('services', $service, ['deposit_percent' => $depositPercent]);
+    BookingService::sendQuote($pro, $ref, ['amount' => '100000', 'valid_days' => '7']);
+    BookingService::acceptQuote($client, $ref, BookingService::currentQuote(booking($ref)['id'])['id'], $method);
+    return [$pro, $client, $ref];
+}
+
+/** Pays whatever is due online, as the provider's webhook would. */
+function pay(array $client, string $ref): array
+{
+    Payments::payBooking($client, $ref, '0712 000 001');
+    $payment = Db::one('SELECT * FROM payments ORDER BY id DESC LIMIT 1');
+    webhook('payment.completed', $payment['provider_reference'], $payment['amount']);
+    return $payment;
+}
+
+function webhook(string $type, string $reference, int $amount = 0): void
+{
+    WebhookController::handle(['type' => $type, 'data' => ['reference' => $reference, 'amount' => ['value' => $amount, 'currency' => 'TZS']]]);
+}
+
+function wallet(array $pro): array
+{
+    return array_values(Ledger::balances($pro['pro_id']));
 }
 
 $tests = [
@@ -249,6 +292,178 @@ $tests = [
             array_map(array_values(...), Db::all('SELECT user_id, template FROM notifications ORDER BY id'))
         );
     },
+    'an online job is held, released on the code, and pays commission' => function (): void {
+        [$pro, $client, $ref] = agreed('online');
+        same('awaiting_payment', booking($ref)['status']);
+        pay($client, $ref);
+        same('confirmed', booking($ref)['status']);
+        same([100000, 0, 0], wallet($pro), 'held');
+        BookingService::finish($pro, $ref, false);
+        $code = booking($ref)['completion_code'];
+        fails(RuleError::class, fn () => BookingService::confirmDone($client, $ref, $code === '1111' ? '2222' : '1111'), 'does not match');
+        BookingService::confirmDone($client, $ref, $code);
+        same('completed', booking($ref)['status']);
+        same([0, 90000, 0], wallet($pro), 'paid, but a new pro waits 24 hours');
+        fails(RuleError::class, fn () => BookingService::confirmDone($client, $ref, null), 'has changed');
+        same([0, 90000, 0], wallet($pro), 'never paid twice');
+    },
+    'a deposit confirms the job and the rest must be paid before it ends' => function (): void {
+        [$pro, $client, $ref] = agreed('online', 30);
+        same(30000, pay($client, $ref)['amount'], 'deposit');
+        fails(RuleError::class, fn () => BookingService::finish($pro, $ref, false), 'TZS 70,000');
+        fails(RuleError::class, fn () => BookingService::confirmDone($client, $ref, null), 'TZS 70,000');
+        same(70000, pay($client, $ref)['amount'], 'rest');
+        fails(RuleError::class, fn () => Payments::payBooking($client, $ref, '0712000001'), 'nothing to pay');
+        BookingService::finish($pro, $ref, false);
+        BookingService::confirmDone($client, $ref, null);
+        same([0, 90000, 0], wallet($pro));
+    },
+    'the rest can be paid in cash, and commission still covers the whole price' => function (): void {
+        [$pro, $client, $ref] = agreed('online', 30);
+        pay($client, $ref);
+        BookingService::finish($pro, $ref, true);
+        BookingService::confirmDone($client, $ref, null);
+        same([0, 20000, 0], wallet($pro), '30,000 less 10,000 commission');
+    },
+    'a cash job takes commission from the wallet, and the debt limit stops new bookings' => function (): void {
+        [$pro, $client, $ref] = agreed('cash');
+        same('confirmed', booking($ref)['status']);
+        BookingService::confirmDone($client, $ref, null);
+        same([0, -10000, 0], wallet($pro));
+        $service = booking($ref)['service_id'];
+        BookingService::requestQuote($client, $service, ['details' => 'No limit is set yet']);
+        setting('wallet_debt_limit', 9000);
+        fails(RuleError::class, fn () => BookingService::requestQuote($client, $service, ['details' => 'Now there is a limit']), 'not taking new bookings');
+        Payments::topUp($pro, '0711000001', 1000);
+        $payment = Db::one('SELECT * FROM payments ORDER BY id DESC LIMIT 1');
+        webhook('payment.completed', $payment['provider_reference'], 1000);
+        same([0, -9000, 0], wallet($pro));
+        BookingService::requestQuote($client, $service, ['details' => 'Back under the limit']);
+    },
+    'commission is fixed when the price is agreed' => function (): void {
+        [$pro, $client, $ref] = agreed('cash');
+        setting('commission_bps_new', 5000);
+        BookingService::confirmDone($client, $ref, null);
+        same([0, -10000, 0], wallet($pro));
+    },
+    'silence for 24 hours releases the money, a problem report stops that' => function (): void {
+        [$pro, $client, $ref] = agreed('online');
+        pay($client, $ref);
+        BookingService::finish($pro, $ref, false);
+        BookingService::releaseOverdue();
+        same('done', booking($ref)['status'], 'too early');
+        Db::update('bookings', booking($ref)['id'], ['done_at' => gmdate('Y-m-d H:i:s', time() - 86401)]);
+        BookingService::reportProblem($client, $ref, 'The sink still leaks');
+        BookingService::releaseOverdue();
+        same('disputed', booking($ref)['status'], 'frozen');
+        Db::update('bookings', booking($ref)['id'], ['status' => 'done']);
+        BookingService::releaseOverdue();
+        same('completed', booking($ref)['status'], 'released');
+        same([0, 90000, 0], wallet($pro));
+    },
+    'an admin can split the money of a problem job, once' => function (): void {
+        [$pro, $client, $ref] = agreed('online');
+        pay($client, $ref);
+        BookingService::reportProblem($client, $ref, 'Only half was finished');
+        $admin = user('255714000001', 'admin');
+        $id = Db::value('SELECT id FROM disputes');
+        fails(RuleError::class, fn () => BookingService::resolveProblem($admin, $id, 100001, 'Too much'), 'from 0 to');
+        BookingService::resolveProblem($admin, $id, 40000, 'Half the work was done');
+        same([0, 54000, 0], wallet($pro), '60,000 less 10%');
+        same([['refund', 40000, '255712000001']], array_map(array_values(...), Db::all('SELECT kind, amount, phone FROM payouts')));
+        same('completed', booking($ref)['status']);
+        fails(RuleError::class, fn () => BookingService::resolveProblem($admin, $id, 1000, 'Once more'), 'already settled');
+    },
+    'cancelling returns every payment to the number it came from' => function (): void {
+        [$pro, $client, $ref] = agreed('online', 30);
+        pay($client, $ref);
+        pay($client, $ref);
+        fails(RuleError::class, fn () => BookingService::cancel($client, $ref, ''), 'Report a problem');
+        BookingService::cancel($pro, $ref, 'I am ill');
+        same([0, 0, 0], wallet($pro));
+        same([70000, 30000], array_column(Db::all('SELECT amount FROM payouts ORDER BY id'), 'amount'));
+        Jobs::run();
+        same(['paid', 'paid'], array_column(Db::all('SELECT status FROM payouts'), 'status'));
+    },
+    'an unpaid time slot is freed, and a payment that comes too late goes back' => function (): void {
+        [$pro, $service] = slotSetup();
+        [$one, $two] = [user('255712000001', 'client'), user('255712000002', 'client')];
+        $time = array_values(Slots::free($pro['pro_id'], 60, 'Africa/Dar_es_Salaam'))[1][0];
+        $ref = BookingService::bookSlot($one, $service, $time, '', 'online');
+        fails(RuleError::class, fn () => BookingService::bookSlot($two, $service, $time, ''), 'no longer free');
+        Payments::payBooking($one, $ref, '0712000001');
+        Db::update('bookings', booking($ref)['id'], ['pay_by' => gmdate('Y-m-d H:i:s', time() - 1)]);
+        Jobs::run();
+        same('cancelled', booking($ref)['status']);
+        BookingService::bookSlot($two, $service, $time, '');
+        $payment = Db::one('SELECT * FROM payments');
+        webhook('payment.completed', $payment['provider_reference'], 25000);
+        same('cancelled', booking($ref)['status'], 'stays cancelled');
+        same([0, 0, 0], wallet($pro));
+        same(['refund', 25000], array_values(Db::one('SELECT kind, amount FROM payouts')));
+    },
+    'the same webhook twice, or with the wrong amount, credits nothing extra' => function (): void {
+        [$pro, $client, $ref] = agreed('online');
+        Payments::payBooking($client, $ref, '0712000001');
+        Payments::payBooking($client, $ref, '0712000001');
+        same(1, Db::value('SELECT COUNT(*) FROM payments'), 'one prompt at a time');
+        $reference = Db::value('SELECT provider_reference FROM payments');
+        fails(RuntimeException::class, fn () => webhook('payment.completed', $reference, 500), 'does not match');
+        same([0, 0, 0], wallet($pro));
+        webhook('payment.completed', $reference, 100000);
+        webhook('payment.completed', $reference, 100000);
+        webhook('payment.failed', $reference);
+        same([100000, 0, 0], wallet($pro));
+    },
+    'cash-out respects the 24-hour wait, the fee and the balance' => function (): void {
+        [$pro, $client, $ref] = agreed('online');
+        setting('cash_out_fee', 1000);
+        pay($client, $ref);
+        BookingService::confirmDone($client, $ref, null);
+        fails(RuleError::class, fn () => Payouts::cashOut($pro, '0711000001', 5000), 'more than you can');
+        Db::update('pro_profiles', $pro['pro_id'], ['trust_level' => 'verified']);
+        same([0, 90000, 90000], wallet($pro), 'verified: at once');
+        fails(RuleError::class, fn () => Payouts::cashOut($pro, '0711000001', 90000), 'more than you can');
+        fails(RuleError::class, fn () => Payouts::cashOut($pro, '0711000001', 100), 'at least');
+        Payouts::cashOut($pro, '0711000001', 50000);
+        same([0, 39000, 39000], wallet($pro));
+        Jobs::run();
+        same('paid', Db::value('SELECT status FROM payouts'));
+        webhook('payout.reversed', Db::value('SELECT provider_reference FROM payouts'));
+        webhook('payout.reversed', Db::value('SELECT provider_reference FROM payouts'));
+        same([0, 90000, 90000], wallet($pro), 'money and fee back, once');
+    },
+    'a refund too small for the provider goes to an admin' => function (): void {
+        [$pro, $client, $ref] = agreed('cash', 2);
+        same(2000, pay($client, $ref)['amount']);
+        BookingService::cancel($pro, $ref, '');
+        Jobs::run();
+        same('manual', Db::value('SELECT status FROM payouts'));
+    },
+    'a payment taken back by the network opens a problem' => function (): void {
+        [$pro, $client, $ref] = agreed('online');
+        $payment = pay($client, $ref);
+        webhook('payment.reversed', $payment['provider_reference']);
+        same([0, 0, 0], wallet($pro));
+        same(['disputed', 1], [booking($ref)['status'], Db::value("SELECT COUNT(*) FROM disputes WHERE status = 'open'")]);
+    },
+    'only a client with a finished job can review, once' => function (): void {
+        [$pro, $client, $ref] = agreed('cash');
+        fails(RuleError::class, fn () => BookingService::review($client, $ref, 5, ''), 'has changed');
+        BookingService::confirmDone($client, $ref, null);
+        fails(HttpError::class, fn () => BookingService::review($pro, $ref, 5, ''));
+        fails(RuleError::class, fn () => BookingService::review($client, $ref, 6, ''));
+        BookingService::review($client, $ref, 5, 'Fast and tidy');
+        fails(RuleError::class, fn () => BookingService::review($client, $ref, 1, ''), 'already reviewed');
+    },
+    'only Snippe can sign a webhook' => function (): void {
+        $now = 1800000000;
+        $sign = fn (int $time, string $body) => hash_hmac('sha256', "$time.$body", 'test-secret');
+        same(true, SnippeGateway::signatureIsValid('{}', "$now", $sign($now, '{}'), $now + 2700), 'last retry');
+        same(false, SnippeGateway::signatureIsValid('{"a":1}', "$now", $sign($now, '{}'), $now), 'changed body');
+        same(false, SnippeGateway::signatureIsValid('{}', "$now", $sign($now, '{}'), $now + 3601), 'too old');
+        same(false, SnippeGateway::signatureIsValid('{}', "$now", '', $now), 'unsigned');
+    },
 ];
 
 $failed = 0;
@@ -279,7 +494,7 @@ final class TestDb
 
     public static function reset(): void
     {
-        foreach (['notifications', 'quotes', 'bookings', 'blocked_dates', 'availability', 'portfolio_images', 'portfolio_items', 'services', 'pro_profiles', 'otp_codes', 'users'] as $table) {
+        foreach (['reviews', 'disputes', 'ledger_entries', 'payouts', 'payments', 'notifications', 'quotes', 'bookings', 'blocked_dates', 'availability', 'portfolio_images', 'portfolio_items', 'services', 'pro_profiles', 'otp_codes', 'users'] as $table) {
             Db::run("DELETE FROM $table");
         }
         Db::run('UPDATE settings SET value = NULL');

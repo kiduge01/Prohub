@@ -27,7 +27,7 @@ final class Slots
         $blocked = array_column(Db::all('SELECT day FROM blocked_dates WHERE pro_id = ?', [$proId]), 'day');
         $busy = Db::all(
             "SELECT starts_at, ends_at FROM bookings
-             WHERE pro_id = ? AND style = 'slot' AND status IN ('confirmed', 'done', 'disputed') AND ends_at > ?",
+             WHERE pro_id = ? AND style = 'slot' AND status IN ('awaiting_payment', 'confirmed', 'done', 'disputed') AND ends_at > ?",
             [$proId, $now->format('Y-m-d H:i:s')]
         );
 

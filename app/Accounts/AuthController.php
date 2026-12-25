@@ -130,6 +130,6 @@ final class AuthController
             // One leading slash only, so the address can never point at another site.
             Http::redirect('/' . ltrim($next, '/\\'));
         }
-        Http::redirect($user['role'] === 'pro' ? '/pro' : '/search');
+        Http::redirect(['pro' => '/pro', 'admin' => '/admin'][$user['role']] ?? '/search');
     }
 }

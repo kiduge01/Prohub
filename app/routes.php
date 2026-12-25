@@ -4,7 +4,11 @@ declare(strict_types=1);
 
 use Hub\Accounts\AuthController;
 use Hub\Bookings\BookingController;
+use Hub\Admin\AdminController;
+use Hub\Core\Config;
 use Hub\Core\Router;
+use Hub\Payments\PaymentController;
+use Hub\Payments\WebhookController;
 use Hub\Profiles\ProController;
 use Hub\Profiles\PublicController;
 
@@ -46,4 +50,26 @@ return function (Router $r): void {
     $r->post('/bookings/{reference}/quote', BookingController::sendQuote(...));
     $r->post('/bookings/{reference}/accept', BookingController::acceptQuote(...));
     $r->post('/bookings/{reference}/cancel', BookingController::cancel(...));
+    $r->get('/bookings/{reference}/pay', fn (string $reference) => PaymentController::form($reference));
+    $r->post('/bookings/{reference}/pay', PaymentController::pay(...));
+    $r->post('/bookings/{reference}/finish', BookingController::finish(...));
+    $r->post('/bookings/{reference}/done', BookingController::confirmDone(...));
+    $r->post('/bookings/{reference}/problem', BookingController::reportProblem(...));
+    $r->post('/bookings/{reference}/review', BookingController::review(...));
+    $r->get('/done/{token}', BookingController::doneLink(...));
+    $r->post('/done/{token}', BookingController::confirmDoneLink(...));
+
+    $r->get('/pro/wallet', fn () => PaymentController::wallet());
+    $r->post('/pro/wallet/cash-out', PaymentController::cashOut(...));
+    $r->post('/pro/wallet/top-up', PaymentController::topUp(...));
+    $r->hook('/webhooks/snippe', WebhookController::snippe(...));
+    if (Config::isLocal()) {
+        $r->post('/test-payments/{id}', PaymentController::testResult(...));
+    }
+
+    $r->get('/admin', AdminController::home(...));
+    $r->post('/admin/problems/{id}', AdminController::resolve(...));
+    $r->post('/admin/payouts/{id}/paid', AdminController::payoutPaid(...));
+    $r->post('/admin/pros/{id}/trust', AdminController::setTrust(...));
+    $r->post('/admin/settings', AdminController::saveSettings(...));
 };
