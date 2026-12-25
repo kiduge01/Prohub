@@ -1,0 +1,4 @@
+# Uploaded files are only ever images. Never run code from here.
+<FilesMatch "\.(?i:php\d?|phtml|phar)$">
+    Require all denied
+</FilesMatch>
